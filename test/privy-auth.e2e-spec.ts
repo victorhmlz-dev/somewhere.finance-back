@@ -152,14 +152,21 @@ describe('Sign-in with Privy (e2e)', () => {
       .set('Authorization', `Bearer ${again.body.accessToken}`)
       .expect(200);
     expect(me.body.id).toBe(response.body.user.id);
-    // Their own wallets, the main one first; only they see the list
+    // Their own wallets, the main one first; only they see the list, and
+    // none is shown on the profile until they choose to
     expect(me.body.wallets).toEqual([
       {
         family: 'evm',
         address: embedded.address.toLowerCase(),
         isPrimary: true,
+        isPublic: false,
       },
-      { family: 'solana', address: phantom.address, isPrimary: false },
+      {
+        family: 'solana',
+        address: phantom.address,
+        isPrimary: false,
+        isPublic: false,
+      },
     ]);
     const profile = await request(app.getHttpServer())
       .get(`/users/${me.body.handle}`)

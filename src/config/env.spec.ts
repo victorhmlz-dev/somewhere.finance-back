@@ -18,14 +18,17 @@ describe('validateEnv', () => {
       UPLOAD_DIR: 'uploads',
       UPLOAD_DAILY_LIMIT: 30,
       RATE_LIMIT_ENABLED: true,
+      LAUNCH_TRACKING_ENABLED: true,
       TRUST_PROXY: 0,
       // Without it, users sign in with a wallet signature only
       PRIVY_APP_ID: null,
+      DIDIT: null,
     });
   });
 
   it.each([
     ['RATE_LIMIT_ENABLED', 'maybe'],
+    ['LAUNCH_TRACKING_ENABLED', 'maybe'],
     ['TRUST_PROXY', '-1'],
     ['UPLOAD_DAILY_LIMIT', '0'],
   ])('rejects an invalid %s', (name, value) => {

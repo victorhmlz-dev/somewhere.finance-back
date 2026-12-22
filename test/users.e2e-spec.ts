@@ -62,9 +62,17 @@ describe('Users (e2e)', () => {
   describe('profile', () => {
     it('shows a profile to anyone, by handle in any case', async () => {
       const { user } = await newUser();
-      // Only the user sees the list of their wallets; others, the main one
-      const { wallets: _wallets, ...publicProfile } = user as typeof user & {
+      // Only the user sees their wallets, identity status and role; others,
+      // the main wallet and whether the identity is verified
+      const {
+        wallets: _wallets,
+        identityStatus: _identityStatus,
+        role: _role,
+        ...publicProfile
+      } = user as typeof user & {
         wallets?: unknown;
+        identityStatus?: unknown;
+        role?: unknown;
       };
 
       const response = await api()
@@ -263,6 +271,7 @@ describe('Users (e2e)', () => {
         handle: newest.user.handle,
         avatar: null,
         verified: false,
+        identityVerified: false,
         bio: '',
         isFollowing: false,
       });

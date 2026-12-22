@@ -12,6 +12,14 @@ import { LaunchpadModule } from './launchpad/launchpad.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PostsModule } from './posts/posts.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { DevScoreModule } from './dev-score/dev-score.module.js';
+import { IdentityModule } from './identity/identity.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
+import { RadarModule } from './radar/radar.module.js';
+import { TrackedWalletsModule } from './tracked-wallets/tracked-wallets.module.js';
+import { PointsModule } from './points/points.module.js';
+import { RugReportsModule } from './rug-reports/rug-reports.module.js';
+import { VerificationModule } from './verification/verification.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { BalancesModule } from './balances/balances.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -40,6 +48,14 @@ import { UsersModule } from './users/users.module.js';
     NotificationsModule,
     LaunchpadModule,
     UploadsModule,
+    RadarModule,
+    DevScoreModule,
+    ProjectsModule,
+    IdentityModule,
+    TrackedWalletsModule,
+    PointsModule,
+    RugReportsModule,
+    VerificationModule,
     BalancesModule,
   ],
   providers: [

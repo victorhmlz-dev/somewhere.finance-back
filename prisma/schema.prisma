@@ -18,29 +18,56 @@ enum WalletFamily {
   solana
 }
 
-model User {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  // Stored in lowercase; uniqueness is therefore case-insensitive.
-  handle         String   @unique @db.VarChar(15)
-  name           String   @db.VarChar(50)
-  bio            String   @default("") @db.VarChar(160)
-  avatarUrl      String?  @map("avatar_url")
-  verified       Boolean  @default(false)
-  // Kept in step with the `follows` table, in the same transaction as each change.
-  followingCount Int      @default(0) @map("following_count")
-  followersCount Int      @default(0) @map("followers_count")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+// What an identity provider (Didit) said about the person behind an account.
+// Only the outcome is kept here: documents and faces stay with the provider.
+enum IdentityStatus {
+  unverified
+  // Started, or waiting for a manual review at the provider.
+  pending
+  verified
+  rejected
+  // Set by Somewhere, e.g. after a sanctions match or abuse.
+  restricted
+}
 
-  wallets   Wallet[]
+enum UserRole {
+  user
+  // Decides on rug reports.
+  moderator
+}
+
+model User {
+  id                String         @id @default(uuid(7)) @db.Uuid
+  // Stored in lowercase; uniqueness is therefore case-insensitive.
+  handle            String         @unique @db.VarChar(15)
+  name              String         @db.VarChar(50)
+  bio               String         @default("") @db.VarChar(160)
+  avatarUrl         String?        @map("avatar_url")
+  verified          Boolean        @default(false)
+  identityStatus    IdentityStatus @default(unverified) @map("identity_status")
+  // The provider's session, to match its answers to the account.
+  identitySessionId String?        @unique @map("identity_session_id") @db.VarChar(64)
+  role              UserRole       @default(user)
+  // Kept in step with the `follows` table, in the same transaction as each change.
+  followingCount    Int            @default(0) @map("following_count")
+  followersCount    Int            @default(0) @map("followers_count")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  wallets        Wallet[]
+  trackedWallets TrackedWallet[]
+  rugReports     RugReport[]     @relation("reporter")
+  rugDecisions   RugReport[]     @relation("reviewer")
+  pointsEntries  PointsEntry[]
+  projects       Project[]
   // Rows where this user is the one following.
-  following Follow[]   @relation("following")
+  following      Follow[]        @relation("following")
   // Rows where this user is the one being followed.
-  followers Follow[]   @relation("followers")
-  posts     Post[]
-  likes     Like[]
-  reactions Reaction[]
-  uploads   Upload[]
+  followers      Follow[]        @relation("followers")
+  posts          Post[]
+  likes          Like[]
+  reactions      Reaction[]
+  uploads        Upload[]
 
   identities           AuthIdentity[]
   pendingLaunchDetails PendingLaunchDetails[]
@@ -124,6 +151,9 @@ model Wallet {
   // EVM: lowercase hex with 0x prefix. Solana: base58, case-sensitive.
   address   String       @db.VarChar(64)
   isPrimary Boolean      @default(false) @map("is_primary")
+  // Shown on the profile as the user's. Hidden by default: listing them
+  // tells anyone which wallets belong to the same person.
+  isPublic  Boolean      @default(false) @map("is_public")
   createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -131,6 +161,95 @@ model Wallet {
   @@unique([family, address])
   @@index([userId])
   @@map("wallets")
+}
+
+// An address someone looks at without signing in with it. It proves nothing
+// about who owns it, so several users can follow the same one.
+model TrackedWallet {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  userId    String       @map("user_id") @db.Uuid
+  family    WalletFamily
+  // As in `wallets`.
+  address   String       @db.VarChar(64)
+  // The name the user gives it, only for them.
+  label     String       @default("") @db.VarChar(40)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, family, address])
+  @@map("tracked_wallets")
+}
+
+enum RugReason {
+  liquidity_pulled
+  creator_dumped
+  cannot_sell
+  rules_changed
+  other
+}
+
+enum RugReportStatus {
+  pending
+  // A moderator agreed it is a rug.
+  confirmed
+  // Not a rug, or not enough evidence: no penalty.
+  dismissed
+  // Made up: it takes Points away.
+  false_report
+}
+
+// A user's report that a token is a rug. Moderators decide per token, and
+// every report of the token takes that decision.
+model RugReport {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  reporterId   String          @map("reporter_id") @db.Uuid
+  // Key of the network, as the Radar names it: "solana", "bsc"…
+  chain        String          @db.VarChar(16)
+  // EVM in lowercase; Solana as it is.
+  tokenAddress String          @map("token_address") @db.VarChar(64)
+  reason       RugReason
+  details      String          @default("") @db.VarChar(500)
+  status       RugReportStatus @default(pending)
+  reviewerId   String?         @map("reviewer_id") @db.Uuid
+  reviewedAt   DateTime?       @map("reviewed_at") @db.Timestamptz(3)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reporter User  @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reviewer User? @relation("reviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@unique([reporterId, chain, tokenAddress])
+  @@index([chain, tokenAddress, status])
+  @@index([status])
+  @@map("rug_reports")
+}
+
+enum PointsAction {
+  profile_completed
+  daily_visit
+  rug_report_confirmed
+  false_rug_report
+}
+
+// One movement of Somewhere Points. Points are recognition for the
+// community, never money nor a promise of a token.
+model PointsEntry {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  userId    String       @map("user_id") @db.Uuid
+  action    PointsAction
+  // Negative for what takes Points away.
+  points    Int
+  season    Int
+  // What earned it, so it counts once: "profile", "daily:2026-12-16",
+  // "rug:<report id>".
+  sourceKey String       @map("source_key") @db.VarChar(120)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sourceKey])
+  @@index([season, userId])
+  @@map("points_entries")
 }
 
 // `follower` follows `following`. The id is a UUID v7, so ordering by it is
@@ -567,4 +686,63 @@ model Asset {
 
   @@unique([chainKey, address])
   @@map("assets")
+}
+
+/// A token launch with its creator, followed for its first month: the
+/// history the Dev Score is calculated from. Only public on-chain data.
+model TokenLaunch {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  chain              String    @db.VarChar(16)
+  // EVM: lowercase hex. Solana: base58, case-sensitive.
+  tokenAddress       String    @map("token_address") @db.VarChar(64)
+  creatorAddress     String    @map("creator_address") @db.VarChar(64)
+  name               String?   @db.VarChar(60)
+  symbol             String?   @db.VarChar(20)
+  launchpad          String?   @db.VarChar(60)
+  launchedAt         DateTime  @map("launched_at") @db.Timestamptz(3)
+  // Seen from its first hours, so its peak is known; launches only listed
+  // by a source later are judged by how they ended, never by a fall.
+  observedFromLaunch Boolean   @map("observed_from_launch")
+  peakLiquidityUsd   Float?    @map("peak_liquidity_usd")
+  peakPriceUsd       Float?    @map("peak_price_usd")
+  liquidityUsd       Float?    @map("liquidity_usd")
+  priceUsd           Float?    @map("price_usd")
+  marketCapUsd       Float?    @map("market_cap_usd")
+  graduated          Boolean   @default(false)
+  // When the liquidity fell to a tenth of its peak or less
+  liquidityPulledAt  DateTime? @map("liquidity_pulled_at") @db.Timestamptz(3)
+  // When the price fell to a tenth of its peak or less, in its first day
+  collapsedAt        DateTime? @map("collapsed_at") @db.Timestamptz(3)
+  // Whether it still traded after 7 and 30 days. Null until then.
+  survived7d         Boolean?  @map("survived_7d")
+  survived30d        Boolean?  @map("survived_30d")
+  checkedAt          DateTime? @map("checked_at") @db.Timestamptz(3)
+  // Null once it is no longer followed
+  nextCheckAt        DateTime? @map("next_check_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([chain, tokenAddress])
+  @@index([creatorAddress])
+  @@index([nextCheckAt])
+  @@map("token_launches")
+}
+
+/// A token claimed by the account whose wallet created it.
+model Project {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  ownerId        String   @map("owner_id") @db.Uuid
+  chain          String   @db.VarChar(16)
+  tokenAddress   String   @map("token_address") @db.VarChar(64)
+  // The wallet of the owner that created the token
+  creatorAddress String   @map("creator_address") @db.VarChar(64)
+  name           String?  @db.VarChar(60)
+  symbol         String?  @db.VarChar(20)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([chain, tokenAddress])
+  @@index([ownerId])
+  @@map("projects")
 }

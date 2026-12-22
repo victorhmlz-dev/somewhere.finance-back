@@ -7,6 +7,8 @@ export interface UserSummary {
   handle: string;
   avatar: string | null;
   verified: boolean;
+  /** Whether Didit verified who the person is. Says nothing of reliability. */
+  identityVerified: boolean;
   bio: string;
 }
 
@@ -25,6 +27,7 @@ export function toUserSummary(user: User): UserSummary {
     handle: user.handle,
     avatar: user.avatarUrl,
     verified: user.verified,
+    identityVerified: user.identityStatus === 'verified',
     bio: user.bio,
   };
 }
@@ -35,18 +38,28 @@ export function toUserSummary(user: User): UserSummary {
  * belong to the same person.
  */
 export interface OwnProfile extends UserProfile {
-  wallets: { family: Wallet['family']; address: string; isPrimary: boolean }[];
+  identityStatus: User['identityStatus'];
+  role: User['role'];
+  wallets: {
+    family: Wallet['family'];
+    address: string;
+    isPrimary: boolean;
+    isPublic: boolean;
+  }[];
 }
 
 export function toOwnProfile(user: User & { wallets: Wallet[] }): OwnProfile {
   return {
     ...toUserProfile(user),
+    identityStatus: user.identityStatus,
+    role: user.role,
     wallets: [...user.wallets]
       .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
-      .map(({ family, address, isPrimary }) => ({
+      .map(({ family, address, isPrimary, isPublic }) => ({
         family,
         address,
         isPrimary,
+        isPublic,
       })),
   };
 }

@@ -16,6 +16,7 @@ import {
   removeNotification,
 } from '../notifications/notification-events.js';
 import { isUniqueViolation } from '../prisma/prisma-errors.js';
+import { PointsService } from '../points/points.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UploadsService } from '../uploads/uploads.service.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
@@ -39,6 +40,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly uploads: UploadsService,
+    private readonly points: PointsService,
   ) {}
 
   async getProfile(
@@ -71,6 +73,10 @@ export class UsersService {
         },
         include: { wallets: true },
       });
+      // A picture and a bio: the Points of a complete profile, once
+      if (user.avatarUrl && user.bio) {
+        await this.points.award(userId, 'profile_completed', 'profile');
+      }
       return toUserProfile(user);
     } catch (error) {
       if (isUniqueViolation(error)) {

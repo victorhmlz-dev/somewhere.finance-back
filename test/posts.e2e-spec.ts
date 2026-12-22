@@ -86,6 +86,7 @@ describe('Posts (e2e)', () => {
           handle: aria.user.handle,
           avatar: null,
           verified: false,
+          identityVerified: false,
           bio: '',
         },
         text: 'Neon Bazaar just crossed 75% minted. #NeonBazaar',

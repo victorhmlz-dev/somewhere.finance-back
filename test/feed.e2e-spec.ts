@@ -102,6 +102,7 @@ describe('Feed (e2e)', () => {
         handle: marcus.user.handle,
         avatar: null,
         verified: false,
+        identityVerified: false,
         bio: '',
       });
       expect(reposted.post).toMatchObject({
@@ -333,6 +334,7 @@ describe('Feed (e2e)', () => {
         handle: star.user.handle,
         avatar: null,
         verified: false,
+        identityVerified: false,
         bio: '',
         isFollowing: false,
       });

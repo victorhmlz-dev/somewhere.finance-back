@@ -1,4 +1,5 @@
 import { type ChainConfig, parseChains } from './chains.js';
+import type { DiditConfig } from '../verification/didit.js';
 
 export interface Env {
   PORT: number;
@@ -19,6 +20,11 @@ export interface Env {
   /** Whether requests per IP are limited. Off only in tests. */
   RATE_LIMIT_ENABLED: boolean;
   /**
+   * Whether launches are followed in the background for the Dev Score.
+   * Off in tests: they never ask the real market.
+   */
+  LAUNCH_TRACKING_ENABLED: boolean;
+  /**
    * How many proxies (load balancer, CDN) sit in front of the API. With 0
    * the address that connects is the client's; behind a proxy, the client's
    * address is read from X-Forwarded-For, skipping that many hops.
@@ -29,6 +35,29 @@ export interface Env {
    * front uses). Null to sign in only with a wallet signature.
    */
   PRIVY_APP_ID: string | null;
+  /**
+   * Didit, which verifies identities: the API key, the workflow and the
+   * secret its webhooks are signed with. Null, with any of them missing,
+   * while verification is not offered.
+   */
+  DIDIT: DiditConfig | null;
+}
+
+const text = (value: unknown) =>
+  typeof value === 'string' && value.trim() ? value.trim() : null;
+
+function parseDidit(raw: Record<string, unknown>): DiditConfig | null {
+  const apiKey = text(raw.DIDIT_API_KEY);
+  const workflowId = text(raw.DIDIT_WORKFLOW_ID);
+  const webhookSecret = text(raw.DIDIT_WEBHOOK_SECRET);
+  const given = [apiKey, workflowId, webhookSecret].filter(Boolean).length;
+  if (given === 0) return null;
+  if (!apiKey || !workflowId || !webhookSecret) {
+    throw new Error(
+      'Set all of DIDIT_API_KEY, DIDIT_WORKFLOW_ID and DIDIT_WEBHOOK_SECRET, or none',
+    );
+  }
+  return { apiKey, workflowId, webhookSecret };
 }
 
 const ONE_WEEK_IN_SECONDS = 60 * 60 * 24 * 7;
@@ -75,6 +104,11 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error('RATE_LIMIT_ENABLED must be true or false');
   }
 
+  const launchTracking = String(raw.LAUNCH_TRACKING_ENABLED ?? 'true');
+  if (launchTracking !== 'true' && launchTracking !== 'false') {
+    throw new Error('LAUNCH_TRACKING_ENABLED must be true or false');
+  }
+
   const trustProxy = Number(raw.TRUST_PROXY ?? 0);
   if (!Number.isInteger(trustProxy) || trustProxy < 0) {
     throw new Error('TRUST_PROXY must be the number of proxies, 0 or more');
@@ -109,10 +143,12 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     UPLOAD_DIR: uploadDir,
     UPLOAD_DAILY_LIMIT: uploadDailyLimit,
     RATE_LIMIT_ENABLED: rateLimit === 'true',
+    LAUNCH_TRACKING_ENABLED: launchTracking === 'true',
     TRUST_PROXY: trustProxy,
     PRIVY_APP_ID:
       typeof raw.PRIVY_APP_ID === 'string' && raw.PRIVY_APP_ID.trim()
         ? raw.PRIVY_APP_ID.trim()
         : null,
+    DIDIT: parseDidit(raw),
   };
 }

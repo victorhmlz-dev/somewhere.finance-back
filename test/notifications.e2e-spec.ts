@@ -131,6 +131,7 @@ describe('Notifications (e2e)', () => {
           handle: marcus.user.handle,
           avatar: null,
           verified: false,
+          identityVerified: false,
           bio: '',
         },
       ],
