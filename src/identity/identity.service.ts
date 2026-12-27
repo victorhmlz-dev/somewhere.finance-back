@@ -14,6 +14,10 @@ import {
   ProjectsService,
   type ProjectView,
 } from '../projects/projects.service.js';
+import {
+  isHumanVerified,
+  isIdentityVerified,
+} from '../users/identity-level.js';
 
 /**
  * Who someone is on chain: the wallets they chose to show, how reliable
@@ -22,6 +26,7 @@ import {
 export interface IdentityView {
   handle: string;
   identityVerified: boolean;
+  humanVerified: boolean;
   joinedAt: string;
   wallets: { family: WalletFamily; address: string }[];
   /** From the launches of every wallet of the account, shown or not. */
@@ -62,7 +67,8 @@ export class IdentityService {
     ]);
     return {
       handle: user.handle,
-      identityVerified: user.identityStatus === 'verified',
+      identityVerified: isIdentityVerified(user),
+      humanVerified: isHumanVerified(user),
       joinedAt: user.createdAt.toISOString(),
       wallets: shown.map(({ family, address }) => ({ family, address })),
       devScore: all.devScore,

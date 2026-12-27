@@ -15,6 +15,10 @@ import {
   seasonAt,
   VERIFIED_MULTIPLIER,
 } from './points-rules.js';
+import {
+  IDENTITY_FIELDS,
+  isIdentityVerified,
+} from '../users/identity-level.js';
 
 export interface PointsEntryView {
   id: string;
@@ -65,14 +69,14 @@ export class PointsService {
   ): Promise<void> {
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { identityStatus: true },
+      select: IDENTITY_FIELDS,
     });
     await tx.pointsEntry.createMany({
       data: {
         userId,
         action,
         sourceKey,
-        points: pointsFor(action, user.identityStatus === 'verified'),
+        points: pointsFor(action, isIdentityVerified(user)),
         season: seasonAt(new Date()),
       },
       skipDuplicates: true,
@@ -89,7 +93,7 @@ export class PointsService {
     const [user, seasonSum, totalSum] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({
         where: { id: userId },
-        select: { identityStatus: true },
+        select: IDENTITY_FIELDS,
       }),
       this.prisma.pointsEntry.aggregate({
         where: { userId, season },
@@ -100,7 +104,7 @@ export class PointsService {
         _sum: { points: true },
       }),
     ]);
-    const isVerified = user.identityStatus === 'verified';
+    const isVerified = isIdentityVerified(user);
     return {
       season,
       seasonPoints: seasonSum._sum.points ?? 0,

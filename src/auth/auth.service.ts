@@ -80,7 +80,13 @@ export class AuthService {
     const challenge = await this.prisma.authChallenge.findUnique({
       where: { nonce: dto.nonce },
     });
-    if (!challenge || challenge.usedAt || challenge.expiresAt <= new Date()) {
+    // A challenge that links a wallet never signs anyone in
+    if (
+      !challenge ||
+      challenge.userId ||
+      challenge.usedAt ||
+      challenge.expiresAt <= new Date()
+    ) {
       throw new UnauthorizedException('Challenge is invalid or has expired');
     }
 

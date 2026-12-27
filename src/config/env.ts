@@ -1,5 +1,6 @@
 import { type ChainConfig, parseChains } from './chains.js';
 import type { DiditConfig } from '../verification/didit.js';
+import type { WorldIdConfig } from '../verification/world-id.js';
 
 export interface Env {
   PORT: number;
@@ -41,6 +42,33 @@ export interface Env {
    * while verification is not offered.
    */
   DIDIT: DiditConfig | null;
+  /** World ID, which proves a unique human. Null while it is not offered. */
+  WORLD_ID: WorldIdConfig | null;
+  /**
+   * Etherscan, which tells the contracts a wallet deployed before Somewhere
+   * existed. Null: a creator's history starts with what the Radar sees.
+   */
+  ETHERSCAN_API_KEY: string | null;
+  /** The EVM networks the Etherscan plan reads: Ethereum alone when free. */
+  ETHERSCAN_CHAINS: EtherscanChain[];
+}
+
+export const ETHERSCAN_CHAINS = ['ethereum', 'bsc', 'robinhood'] as const;
+export type EtherscanChain = (typeof ETHERSCAN_CHAINS)[number];
+
+function parseEtherscanChains(value: unknown): EtherscanChain[] {
+  const names = String(value ?? 'ethereum')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean);
+  for (const name of names) {
+    if (!(ETHERSCAN_CHAINS as readonly string[]).includes(name)) {
+      throw new Error(
+        `ETHERSCAN_CHAINS: ${name} is not one of ${ETHERSCAN_CHAINS.join(', ')}`,
+      );
+    }
+  }
+  return [...new Set(names)] as EtherscanChain[];
 }
 
 const text = (value: unknown) =>
@@ -58,6 +86,35 @@ function parseDidit(raw: Record<string, unknown>): DiditConfig | null {
     );
   }
   return { apiKey, workflowId, webhookSecret };
+}
+
+function parseWorldId(raw: Record<string, unknown>): WorldIdConfig | null {
+  const appId = text(raw.WORLD_ID_APP_ID);
+  const rpId = text(raw.WORLD_ID_RP_ID);
+  const signingKey = text(raw.WORLD_ID_SIGNING_KEY);
+  const given = [appId, rpId, signingKey].filter(Boolean).length;
+  if (given === 0) return null;
+  if (!appId || !rpId || !signingKey) {
+    throw new Error(
+      'Set all of WORLD_ID_APP_ID, WORLD_ID_RP_ID and WORLD_ID_SIGNING_KEY, or none',
+    );
+  }
+  if (!appId.startsWith('app_') || !rpId.startsWith('rp_')) {
+    throw new Error(
+      'WORLD_ID_APP_ID starts with app_ and WORLD_ID_RP_ID with rp_',
+    );
+  }
+  const environment = text(raw.WORLD_ID_ENVIRONMENT) ?? 'production';
+  if (environment !== 'production' && environment !== 'staging') {
+    throw new Error('WORLD_ID_ENVIRONMENT must be production or staging');
+  }
+  return {
+    appId: appId as `app_${string}`,
+    rpId,
+    signingKey,
+    action: text(raw.WORLD_ID_ACTION) ?? 'verify-human',
+    environment,
+  };
 }
 
 const ONE_WEEK_IN_SECONDS = 60 * 60 * 24 * 7;
@@ -150,5 +207,11 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         ? raw.PRIVY_APP_ID.trim()
         : null,
     DIDIT: parseDidit(raw),
+    WORLD_ID: parseWorldId(raw),
+    ETHERSCAN_API_KEY:
+      typeof raw.ETHERSCAN_API_KEY === 'string' && raw.ETHERSCAN_API_KEY.trim()
+        ? raw.ETHERSCAN_API_KEY.trim()
+        : null,
+    ETHERSCAN_CHAINS: parseEtherscanChains(raw.ETHERSCAN_CHAINS),
   };
 }

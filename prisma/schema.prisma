@@ -47,6 +47,9 @@ model User {
   identityStatus    IdentityStatus @default(unverified) @map("identity_status")
   // The provider's session, to match its answers to the account.
   identitySessionId String?        @unique @map("identity_session_id") @db.VarChar(64)
+  /// World ID: proves a unique human, not who it is. One nullifier per human
+  worldIdNullifier  String?        @unique @map("world_id_nullifier") @db.VarChar(80)
+  humanVerifiedAt   DateTime?      @map("human_verified_at")
   role              UserRole       @default(user)
   // Kept in step with the `follows` table, in the same transaction as each change.
   followingCount    Int            @default(0) @map("following_count")
@@ -60,6 +63,7 @@ model User {
   rugDecisions   RugReport[]     @relation("reviewer")
   pointsEntries  PointsEntry[]
   projects       Project[]
+  linkChallenges AuthChallenge[]
   // Rows where this user is the one following.
   following      Follow[]        @relation("following")
   // Rows where this user is the one being followed.
@@ -442,9 +446,14 @@ model AuthChallenge {
   family    WalletFamily
   address   String       @db.VarChar(64)
   message   String
+  // Set when the challenge links the wallet to this account: then it never
+  // signs anyone in, and a sign-in challenge never links a wallet.
+  userId    String?      @map("user_id") @db.Uuid
   expiresAt DateTime     @map("expires_at") @db.Timestamptz(3)
   usedAt    DateTime?    @map("used_at") @db.Timestamptz(3)
   createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([family, address])
   @@map("auth_challenges")
@@ -729,6 +738,21 @@ model TokenLaunch {
 }
 
 /// A token claimed by the account whose wallet created it.
+// When the whole history of a wallet was last read on a network, so the
+// launches it made before Somewhere count too. One row per wallet and chain.
+model WalletHistoryScan {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  chain     String   @db.VarChar(16)
+  // EVM in lowercase; Solana as it is.
+  address   String   @db.VarChar(64)
+  // Contracts found that the market knows as tokens.
+  found     Int      @default(0)
+  scannedAt DateTime @map("scanned_at") @db.Timestamptz(3)
+
+  @@unique([chain, address])
+  @@map("wallet_history_scans")
+}
+
 model Project {
   id             String   @id @default(uuid(7)) @db.Uuid
   ownerId        String   @map("owner_id") @db.Uuid

@@ -43,6 +43,11 @@ describe('Didit webhooks', () => {
     expect(toIdentityStatus('Declined')).toBe('rejected');
     expect(toIdentityStatus('In Review')).toBe('pending');
     expect(toIdentityStatus('Abandoned')).toBe('unverified');
-    expect(toIdentityStatus('Not Started')).toBeNull();
+    // Unfinished sessions are not verified, and can be taken up again
+    expect(toIdentityStatus('Not Started')).toBe('unverified');
+    expect(toIdentityStatus('In Progress')).toBe('unverified');
+    expect(toIdentityStatus('Awaiting User')).toBe('unverified');
+    expect(toIdentityStatus('Resubmitted')).toBe('pending');
+    expect(toIdentityStatus('Something new')).toBeNull();
   });
 });

@@ -272,6 +272,7 @@ describe('Users (e2e)', () => {
         avatar: null,
         verified: false,
         identityVerified: false,
+        humanVerified: false,
         bio: '',
         isFollowing: false,
       });

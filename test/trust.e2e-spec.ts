@@ -4,7 +4,10 @@ import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { POINTS_FOR, VERIFIED_MULTIPLIER } from '../src/points/points-rules.js';
-import { START_SESSION } from '../src/verification/didit.js';
+import {
+  FETCH_SESSION_STATUS,
+  START_SESSION,
+} from '../src/verification/didit.js';
 import { apiClient, signIn, type TestSession } from './session.js';
 import { createEvmWallet } from './wallets.js';
 
@@ -18,7 +21,16 @@ describe('Verification, rug reports and Points (e2e)', () => {
   let verified: TestSession;
   let unverified: TestSession;
   let moderator: TestSession;
-  const wallets = [createEvmWallet(), createEvmWallet(), createEvmWallet()];
+  let withoutWebhook: TestSession;
+  const wallets = [
+    createEvmWallet(),
+    createEvmWallet(),
+    createEvmWallet(),
+    createEvmWallet(),
+  ];
+  // What the fake Didit answers when asked about a session
+  const diditStatuses = new Map<string, string>();
+  const askedSessions: string[] = [];
   const token = `0x${'ab'.repeat(20)}`;
   const previous = { ...process.env };
 
@@ -44,11 +56,16 @@ describe('Verification, rug reports and Points (e2e)', () => {
         sessionId: `session-${userId}`,
         url: 'https://verify.didit.me/session/test',
       }))
+      .overrideProvider(FETCH_SESSION_STATUS)
+      .useValue(async (_config: unknown, sessionId: string) => {
+        askedSessions.push(sessionId);
+        return diditStatuses.get(sessionId) ?? 'Not Started';
+      })
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     prisma = app.get(PrismaService);
-    [verified, unverified, moderator] = await Promise.all(
+    [verified, unverified, moderator, withoutWebhook] = await Promise.all(
       wallets.map((wallet) => signIn(app, wallet)),
     );
     await prisma.user.update({
@@ -70,7 +87,11 @@ describe('Verification, rug reports and Points (e2e)', () => {
   it('verifies an identity through Didit and keeps only its outcome', async () => {
     const api = apiClient(app, verified);
     const before = await api.get('/verification/me').expect(200);
-    expect(before.body).toEqual({ status: 'unverified', isAvailable: true });
+    expect(before.body).toMatchObject({
+      status: 'unverified',
+      isAvailable: true,
+      identityVerified: false,
+    });
 
     const started = await api.post('/verification/start').expect(201);
     expect(started.body.url).toMatch(/^https:\/\/verify\.didit\.me\//);
@@ -104,6 +125,23 @@ describe('Verification, rug reports and Points (e2e)', () => {
       role: 'user',
     });
     await api.post('/verification/start').expect(409);
+  });
+
+  it('asks Didit for the outcome when its webhook does not arrive', async () => {
+    const api = apiClient(app, withoutWebhook);
+    const sessionId = `session-${withoutWebhook.user.id}`;
+    await api.post('/verification/start').expect(201);
+
+    // Back from Didit, with no webhook: the page asks, and the API asks Didit
+    diditStatuses.set(sessionId, 'Approved');
+    const after = await api.get('/verification/me').expect(200);
+    expect(after.body.status).toBe('verified');
+    expect(askedSessions).toContain(sessionId);
+
+    // A final outcome is not asked about again
+    const asked = askedSessions.length;
+    await api.get('/verification/me').expect(200);
+    expect(askedSessions).toHaveLength(asked);
   });
 
   it('gives Points for a confirmed rug only to verified reporters', async () => {

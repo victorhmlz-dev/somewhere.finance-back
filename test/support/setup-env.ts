@@ -19,3 +19,14 @@ process.env.LAUNCH_TRACKING_ENABLED = 'false';
 // node's quota. A test that needs a chain sets CHAINS itself.
 process.env.CHAINS = '';
 process.env.EVM_CHAINS = '';
+// Nor the Didit account of the .env: no test may call the real Didit. A test
+// that needs verification sets all three itself, with Didit faked.
+process.env.DIDIT_API_KEY = '';
+process.env.DIDIT_WORKFLOW_ID = '';
+process.env.DIDIT_WEBHOOK_SECRET = '';
+// Nor the Etherscan key: wallet histories are never read for real in tests
+process.env.ETHERSCAN_API_KEY = '';
+// Nor the World ID account: tests set it, with World faked
+process.env.WORLD_ID_APP_ID = '';
+process.env.WORLD_ID_RP_ID = '';
+process.env.WORLD_ID_SIGNING_KEY = '';

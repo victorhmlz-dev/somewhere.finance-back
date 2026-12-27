@@ -23,6 +23,10 @@ describe('validateEnv', () => {
       // Without it, users sign in with a wallet signature only
       PRIVY_APP_ID: null,
       DIDIT: null,
+      WORLD_ID: null,
+      // Without it, a creator's history starts with the Radar
+      ETHERSCAN_API_KEY: null,
+      ETHERSCAN_CHAINS: ['ethereum'],
     });
   });
 
@@ -31,6 +35,7 @@ describe('validateEnv', () => {
     ['LAUNCH_TRACKING_ENABLED', 'maybe'],
     ['TRUST_PROXY', '-1'],
     ['UPLOAD_DAILY_LIMIT', '0'],
+    ['ETHERSCAN_CHAINS', 'ethereum,polygon'],
   ])('rejects an invalid %s', (name, value) => {
     expect(() => validateEnv({ ...required, [name]: value })).toThrow(
       new RegExp(name),

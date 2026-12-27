@@ -16,6 +16,10 @@ import type {
   RugDecisionDto,
   TokenDto,
 } from './dto/rug-report.dto.js';
+import {
+  IDENTITY_FIELDS,
+  isIdentityVerified,
+} from '../users/identity-level.js';
 
 export interface RugReportView {
   id: string;
@@ -144,7 +148,7 @@ export class RugReportsService {
         ...toView(report),
         reporter: {
           handle: reporter.handle,
-          isVerified: reporter.identityStatus === 'verified',
+          isVerified: isIdentityVerified(reporter),
         },
       });
       tokens.set(key, token);
@@ -159,7 +163,7 @@ export class RugReportsService {
     await this.prisma.$transaction(async (tx) => {
       const reports = await tx.rugReport.findMany({
         where: { chain: dto.chain, tokenAddress, status: 'pending' },
-        include: { reporter: { select: { identityStatus: true } } },
+        include: { reporter: { select: IDENTITY_FIELDS } },
       });
       if (reports.length === 0) {
         throw new NotFoundException('No pending reports of this token');
@@ -177,7 +181,7 @@ export class RugReportsService {
       if (!action) return;
       for (const report of reports) {
         // Points for a rug only with a verified identity; losses for anyone
-        const isVerified = report.reporter.identityStatus === 'verified';
+        const isVerified = isIdentityVerified(report.reporter);
         if (action === 'rug_report_confirmed' && !isVerified) continue;
         await this.points.award(
           report.reporterId,

@@ -1,4 +1,5 @@
 import type { User, Wallet } from '../generated/prisma/client.js';
+import { isHumanVerified, isIdentityVerified } from './identity-level.js';
 
 /** A user as shown in lists: followers, following, post authors. */
 export interface UserSummary {
@@ -7,8 +8,13 @@ export interface UserSummary {
   handle: string;
   avatar: string | null;
   verified: boolean;
-  /** Whether Didit verified who the person is. Says nothing of reliability. */
+  /**
+   * Whether a document proves who the person is (Didit). Says
+   * nothing of reliability.
+   */
   identityVerified: boolean;
+  /** Whether the account is one unique human (World ID, or an identity). */
+  humanVerified: boolean;
   bio: string;
 }
 
@@ -27,7 +33,8 @@ export function toUserSummary(user: User): UserSummary {
     handle: user.handle,
     avatar: user.avatarUrl,
     verified: user.verified,
-    identityVerified: user.identityStatus === 'verified',
+    identityVerified: isIdentityVerified(user),
+    humanVerified: isHumanVerified(user),
     bio: user.bio,
   };
 }

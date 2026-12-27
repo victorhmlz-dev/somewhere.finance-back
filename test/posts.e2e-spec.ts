@@ -87,6 +87,7 @@ describe('Posts (e2e)', () => {
           avatar: null,
           verified: false,
           identityVerified: false,
+          humanVerified: false,
           bio: '',
         },
         text: 'Neon Bazaar just crossed 75% minted. #NeonBazaar',

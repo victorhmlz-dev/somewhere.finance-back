@@ -18,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { MARKET_SOURCE, type MarketSource } from '../radar/market-source.js';
 import type { RadarChain } from '../radar/radar-token.js';
 import { SAFETY_SOURCE, type SafetySource } from '../radar/safety-source.js';
+import { isIdentityVerified } from '../users/identity-level.js';
 
 export interface ProjectView {
   id: string;
@@ -167,7 +168,7 @@ export class ProjectsService {
         {
           handle: owner.handle,
           name: owner.name,
-          identityVerified: owner.identityStatus === 'verified',
+          identityVerified: isIdentityVerified(owner),
         },
       ]),
     );
