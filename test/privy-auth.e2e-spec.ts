@@ -225,6 +225,45 @@ describe('Sign-in with Privy (e2e)', () => {
     ]);
   });
 
+  it('opens an account only with its main wallet', async () => {
+    const main = evm();
+    const owner = await signIn(app, main);
+    const second = evm();
+    const { body: challenge } = await request(app.getHttpServer())
+      .post('/users/me/wallets/challenge')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ family: 'evm', address: second.address })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/users/me/wallets')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({
+        nonce: challenge.nonce,
+        signature: await second.sign(challenge.message),
+      })
+      .expect(201);
+
+    // A Privy user holding only the other wallet does not get in
+    await signInWith(
+      await identityToken(newSubject(), [
+        { address: second.address, chain_type: 'ethereum' },
+      ]),
+    ).expect(403);
+
+    // Nor does a Privy user seen before, once it no longer holds the main one
+    const subject = newSubject();
+    await signInWith(
+      await identityToken(subject, [
+        { address: main.address, chain_type: 'ethereum' },
+      ]),
+    ).expect(200);
+    await signInWith(
+      await identityToken(subject, [
+        { address: second.address, chain_type: 'ethereum' },
+      ]),
+    ).expect(403);
+  });
+
   it('asks to wait while the wallet of a new email user is being created', async () => {
     await signInWith(await identityToken(newSubject(), [])).expect(409);
   });

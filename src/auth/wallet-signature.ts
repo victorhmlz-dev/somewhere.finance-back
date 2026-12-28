@@ -53,6 +53,13 @@ export const linkStatement = (handle: string) =>
   `Link this wallet to @${handle} on Somewhere Finance. Only sign it if @${handle} is your account.`;
 
 /**
+ * The statement of a message that makes another wallet the one that signs
+ * in to the account. Signed by the main wallet, which gives its place.
+ */
+export const primaryStatement = (handle: string, newAddress: string) =>
+  `Make ${newAddress} the main wallet of @${handle} on Somewhere Finance. Only the main wallet signs in to the account.`;
+
+/**
  * Builds the text the wallet signs. EVM uses EIP-4361 (Sign-In with Ethereum),
  * which wallets recognize and display as a login request. Solana has no
  * equivalent standard for plain `signMessage`, so it gets the same layout.

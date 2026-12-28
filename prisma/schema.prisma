@@ -154,6 +154,7 @@ model Wallet {
   family    WalletFamily
   // EVM: lowercase hex with 0x prefix. Solana: base58, case-sensitive.
   address   String       @db.VarChar(64)
+  // The one wallet that signs in to the account. Exactly one per account.
   isPrimary Boolean      @default(false) @map("is_primary")
   // Shown on the profile as the user's. Hidden by default: listing them
   // tells anyone which wallets belong to the same person.
@@ -441,17 +442,20 @@ model AuthIdentity {
 }
 
 model AuthChallenge {
-  id        String       @id @default(uuid(7)) @db.Uuid
-  nonce     String       @unique @db.VarChar(96)
-  family    WalletFamily
-  address   String       @db.VarChar(64)
-  message   String
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  nonce              String       @unique @db.VarChar(96)
+  family             WalletFamily
+  address            String       @db.VarChar(64)
+  message            String
   // Set when the challenge links the wallet to this account: then it never
   // signs anyone in, and a sign-in challenge never links a wallet.
-  userId    String?      @map("user_id") @db.Uuid
-  expiresAt DateTime     @map("expires_at") @db.Timestamptz(3)
-  usedAt    DateTime?    @map("used_at") @db.Timestamptz(3)
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  userId             String?      @map("user_id") @db.Uuid
+  // Set when the main wallet (the one that signs) hands its place to this
+  // other wallet of the account: then it neither signs in nor links.
+  newPrimaryWalletId String?      @map("new_primary_wallet_id") @db.Uuid
+  expiresAt          DateTime     @map("expires_at") @db.Timestamptz(3)
+  usedAt             DateTime?    @map("used_at") @db.Timestamptz(3)
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
 

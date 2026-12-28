@@ -30,3 +30,5 @@ process.env.ETHERSCAN_API_KEY = '';
 process.env.WORLD_ID_APP_ID = '';
 process.env.WORLD_ID_RP_ID = '';
 process.env.WORLD_ID_SIGNING_KEY = '';
+process.env.WORLD_ID_ACTION = '';
+process.env.WORLD_ID_ENVIRONMENT = '';

@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
+import { MAX_WALLETS } from '../src/identity/wallet-rules.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { apiClient, signIn, type TestSession } from './session.js';
 import {
@@ -77,9 +78,18 @@ describe('Wallet links (e2e)', () => {
     const linkedSolana = await link(owner, solana, 201);
     expect(linkedSolana.body.wallets).toHaveLength(3);
 
-    // The linked wallet now signs in to the same account
-    const session = await signIn(app, evm);
-    expect(session.user.id).toBe(owner.user.id);
+    // A linked wallet proves its history, but only the main one signs in
+    const challenge = await request(app.getHttpServer())
+      .post('/auth/challenge')
+      .send({ family: 'evm', address: evm.address })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/auth/verify')
+      .send({
+        nonce: challenge.body.nonce,
+        signature: await evm.sign(challenge.body.message),
+      })
+      .expect(403);
   });
 
   it('never takes a wallet of another account, nor links the same one twice', async () => {
@@ -194,6 +204,98 @@ describe('Wallet links (e2e)', () => {
       .delete('/users/me/wallets')
       .send({ family: 'evm', address: othersMe.body.wallets[0].address })
       .expect(404);
+  });
+
+  it('hands the main wallet to another one only when the main wallet signs it', async () => {
+    const main = createEvmWallet();
+    const session = await signIn(app, main);
+    const next = createEvmWallet();
+    await link(session, next, 201);
+    const api = apiClient(app, session);
+
+    const challenge = await api
+      .post('/users/me/wallets/primary/challenge')
+      .send({ family: 'evm', address: next.address })
+      .expect(201);
+    // The main wallet signs, and the message names the new one
+    expect(challenge.body.signer).toEqual({
+      family: 'evm',
+      address: main.address.toLowerCase(),
+    });
+    expect(challenge.body.message).toContain(next.address.toLowerCase());
+
+    // Signed by the new wallet itself, or by anyone but the main one: no
+    await api
+      .post('/users/me/wallets/primary')
+      .send({
+        nonce: challenge.body.nonce,
+        signature: await next.sign(challenge.body.message),
+      })
+      .expect(401);
+    // Nor is it a link or a sign-in challenge
+    await api
+      .post('/users/me/wallets')
+      .send({
+        nonce: challenge.body.nonce,
+        signature: await main.sign(challenge.body.message),
+      })
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/auth/verify')
+      .send({
+        nonce: challenge.body.nonce,
+        signature: await main.sign(challenge.body.message),
+      })
+      .expect(401);
+
+    const changed = await api
+      .post('/users/me/wallets/primary')
+      .send({
+        nonce: challenge.body.nonce,
+        signature: await main.sign(challenge.body.message),
+      })
+      .expect(200);
+    expect(changed.body.walletAddress).toBe(next.address.toLowerCase());
+    expect(
+      changed.body.wallets.filter(
+        (wallet: { isPrimary: boolean }) => wallet.isPrimary,
+      ),
+    ).toHaveLength(1);
+
+    // The new main wallet signs in; the old one no longer does
+    expect((await signIn(app, next)).user.id).toBe(session.user.id);
+    const old = await request(app.getHttpServer())
+      .post('/auth/challenge')
+      .send({ family: 'evm', address: main.address })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/auth/verify')
+      .send({
+        nonce: old.body.nonce,
+        signature: await main.sign(old.body.message),
+      })
+      .expect(403);
+
+    // Already the main one; a wallet of another account is unknown here
+    await api
+      .post('/users/me/wallets/primary/challenge')
+      .send({ family: 'evm', address: next.address })
+      .expect(409);
+    await api
+      .post('/users/me/wallets/primary/challenge')
+      .send({ family: 'evm', address: other.user.walletAddress })
+      .expect(404);
+  });
+
+  it(`holds up to ${MAX_WALLETS} wallets`, async () => {
+    const session = await signIn(app, createEvmWallet());
+    for (let count = 1; count < MAX_WALLETS; count++) {
+      await link(session, createEvmWallet(), 201);
+    }
+    await apiClient(app, session)
+      .post('/users/me/wallets/challenge')
+      .send({ family: 'evm', address: createEvmWallet().address })
+      .expect(409);
   });
 
   it('only lets a signed-in user link wallets', async () => {

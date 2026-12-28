@@ -74,6 +74,37 @@ export class IdentityController {
     return this.walletLinks.link(currentUser.id, dto.nonce, dto.signature);
   }
 
+  /** The message the main wallet signs to hand its place to another. */
+  @Post('me/wallets/primary/challenge')
+  @UseGuards(AuthGuard)
+  @LimitPerMinute(RATE_LIMITS.signIn)
+  primaryChallenge(
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Body() dto: LinkChallengeDto,
+  ) {
+    return this.walletLinks.primaryChallenge(
+      currentUser.id,
+      dto.family,
+      dto.address,
+      dto.chainId,
+    );
+  }
+
+  @Post('me/wallets/primary')
+  @UseGuards(AuthGuard)
+  @LimitPerMinute(RATE_LIMITS.signIn)
+  @HttpCode(200)
+  setPrimary(
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Body() dto: LinkWalletDto,
+  ) {
+    return this.walletLinks.setPrimary(
+      currentUser.id,
+      dto.nonce,
+      dto.signature,
+    );
+  }
+
   /** A body, not the path: a Solana address is case-sensitive base58. */
   @Delete('me/wallets')
   @UseGuards(AuthGuard)

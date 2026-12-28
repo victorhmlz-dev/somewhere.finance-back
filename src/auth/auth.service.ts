@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   ServiceUnavailableException,
@@ -13,6 +14,7 @@ import type { JWTVerifyGetKey } from 'jose';
 import { generateSiweNonce } from 'viem/siwe';
 import type { Env } from '../config/env.js';
 import type { WalletFamily } from '../generated/prisma/enums.js';
+import { MAX_WALLETS, NOT_MAIN_WALLET } from '../identity/wallet-rules.js';
 import { isUniqueViolation } from '../prisma/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { toOwnProfile } from '../users/user-profile.js';
@@ -84,6 +86,7 @@ export class AuthService {
     if (
       !challenge ||
       challenge.userId ||
+      challenge.newPrimaryWalletId ||
       challenge.usedAt ||
       challenge.expiresAt <= new Date()
     ) {
@@ -147,43 +150,56 @@ export class AuthService {
   }
 
   /**
-   * The account of a Privy user. The first time, it is the account that
-   * already has one of their wallets (in Privy's order), so someone who used
-   * Somewhere with MetaMask keeps their account; or a new one. Every linked
-   * wallet that no account has yet joins it. A wallet of another account
-   * stays where it is: accounts are never merged without the user asking.
+   * The account of a Privy user: the one whose main wallet Privy says is
+   * theirs. Only the main wallet opens an account, so a token that holds
+   * only other wallets of an account is refused, even for a Privy user seen
+   * before (the main wallet may have changed since). With no wallet of any
+   * account, a new account, its main wallet the first EVM one. A wallet of
+   * another account stays where it is: accounts are never merged.
    */
   private async userIdForIdentity(identity: PrivyIdentity): Promise<string> {
+    if (identity.wallets.length === 0) {
+      // An email sign-up whose wallet Privy has not created yet
+      throw new ConflictException(
+        'Your wallet is still being created. Try again in a moment.',
+      );
+    }
     const key = { provider: 'privy', subject: identity.subject };
-    const known = await this.prisma.authIdentity.findUnique({
-      where: { provider_subject: key },
-    });
-
-    let userId = known?.userId;
-    if (!userId) {
-      if (identity.wallets.length === 0) {
-        // An email sign-up whose wallet Privy has not created yet
-        throw new ConflictException(
-          'Your wallet is still being created. Try again in a moment.',
-        );
-      }
-      const owners = await this.prisma.wallet.findMany({
-        where: { OR: identity.wallets },
-      });
-      const owner = identity.wallets
-        .map((wallet) =>
-          owners.find(
+    const [known, owned] = await Promise.all([
+      this.prisma.authIdentity.findUnique({
+        where: { provider_subject: key },
+      }),
+      this.prisma.wallet.findMany({ where: { OR: identity.wallets } }),
+    ]);
+    // The accounts whose main wallet this token holds, in Privy's order
+    const opens = identity.wallets
+      .map(
+        (wallet) =>
+          owned.find(
             (item) =>
-              item.family === wallet.family && item.address === wallet.address,
-          ),
-        )
-        .find(Boolean);
+              item.isPrimary &&
+              item.family === wallet.family &&
+              item.address === wallet.address,
+          )?.userId,
+      )
+      .filter((userId): userId is string => Boolean(userId));
+
+    let userId: string;
+    if (known) {
+      if (!opens.includes(known.userId)) {
+        throw new ForbiddenException(NOT_MAIN_WALLET);
+      }
+      userId = known.userId;
+    } else {
+      if (opens.length === 0 && owned.length > 0) {
+        throw new ForbiddenException(NOT_MAIN_WALLET);
+      }
       // EVM first: launches live on EVM chains for now
       const primary =
         identity.wallets.find((wallet) => wallet.family === 'evm') ??
         identity.wallets[0];
       userId =
-        owner?.userId ??
+        opens[0] ??
         (await this.findOrCreateUser(primary.family, primary.address)).id;
 
       try {
@@ -199,19 +215,51 @@ export class AuthService {
       }
     }
 
-    await this.prisma.wallet.createMany({
-      data: identity.wallets.map((wallet) => ({ ...wallet, userId })),
-      skipDuplicates: true,
-    });
+    await this.addPrivyWallets(userId, identity);
     return userId;
   }
 
+  /**
+   * The other wallets Privy says are the user's join the account, while it
+   * has room: Privy already checked them, as a signature would.
+   */
+  private async addPrivyWallets(userId: string, identity: PrivyIdentity) {
+    const held = await this.prisma.wallet.findMany({
+      where: { OR: identity.wallets },
+      select: { family: true, address: true },
+    });
+    const fresh = identity.wallets.filter(
+      (wallet) =>
+        !held.some(
+          (item) =>
+            item.family === wallet.family && item.address === wallet.address,
+        ),
+    );
+    if (fresh.length === 0) return;
+    const room =
+      MAX_WALLETS - (await this.prisma.wallet.count({ where: { userId } }));
+    if (room <= 0) return;
+    await this.prisma.wallet.createMany({
+      data: fresh.slice(0, room).map((wallet) => ({ ...wallet, userId })),
+      skipDuplicates: true,
+    });
+  }
+
+  /**
+   * The account a wallet signs in to, or a new one with it as main wallet.
+   * Any other wallet of an account is refused: it does not open it.
+   */
   private async findOrCreateUser(family: WalletFamily, address: string) {
-    const findByWallet = () =>
-      this.prisma.user.findFirst({
-        where: { wallets: { some: { family, address } } },
-        include: { wallets: true },
+    const findByWallet = async () => {
+      const wallet = await this.prisma.wallet.findUnique({
+        where: { family_address: { family, address } },
+        include: { user: { include: { wallets: true } } },
       });
+      if (wallet && !wallet.isPrimary) {
+        throw new ForbiddenException(NOT_MAIN_WALLET);
+      }
+      return wallet?.user ?? null;
+    };
 
     const existing = await findByWallet();
     if (existing) return existing;
