@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   BadRequestException,
@@ -13,6 +12,11 @@ import sharp, { type Sharp } from 'sharp';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { detectImage, type ImageExtension } from './image-file.js';
+import {
+  DiskImageStore,
+  type ImageStore,
+  R2ImageStore,
+} from './image-store.js';
 
 /** Names the API gives to stored files: the SHA-256 of the file and its extension. */
 export const STORED_NAME_PATTERN = /^[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
@@ -24,6 +28,29 @@ const MAX_SIDE = 2048;
 /** Images larger than this, in pixels, are refused before being decoded. */
 const MAX_INPUT_PIXELS = 40_000_000;
 
+/**
+ * What an image is for. A post keeps its format and size (up to MAX_SIDE);
+ * a profile picture and a banner are cut to their shape and made small
+ * WebP files, the ones shown most often.
+ */
+export const IMAGE_PURPOSES = ['post', 'avatar', 'banner'] as const;
+export type ImagePurpose = (typeof IMAGE_PURPOSES)[number];
+
+const SHAPES: Record<
+  Exclude<ImagePurpose, 'post'>,
+  { width: number; height: number }
+> = {
+  avatar: { width: 400, height: 400 },
+  banner: { width: 1500, height: 500 },
+};
+
+const CONTENT_TYPES: Record<ImageExtension, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+};
+
 /** Writes the image again in its own format, from the decoded pixels. */
 const ENCODERS: Record<ImageExtension, (image: Sharp) => Sharp> = {
   png: (image) => image.png({ compressionLevel: 9 }),
@@ -33,7 +60,8 @@ const ENCODERS: Record<ImageExtension, (image: Sharp) => Sharp> = {
 };
 
 /**
- * Images people upload, kept in a folder of the server.
+ * Images people upload, kept in Cloudflare R2 or, without it, in a folder
+ * of the server.
  *
  * Every image is decoded and written again before it is stored. Only the
  * picture survives: hidden metadata (such as the GPS position of a photo)
@@ -43,17 +71,27 @@ const ENCODERS: Record<ImageExtension, (image: Sharp) => Sharp> = {
  */
 @Injectable()
 export class UploadsService {
-  readonly directory: string;
-  private readonly publicApiUrl: string;
+  /** The folder of the server: where images go without R2, and where the
+   * ones stored before R2 are still served from. */
+  readonly disk: DiskImageStore;
+  private readonly store: ImageStore;
   private readonly dailyLimit: number;
 
   constructor(
     private readonly prisma: PrismaService,
     config: ConfigService<Env, true>,
   ) {
-    this.directory = resolve(config.get('UPLOAD_DIR', { infer: true }));
-    this.publicApiUrl = config.get('PUBLIC_API_URL', { infer: true });
+    this.disk = new DiskImageStore(
+      resolve(config.get('UPLOAD_DIR', { infer: true })),
+      config.get('PUBLIC_API_URL', { infer: true }),
+    );
+    const r2 = config.get('R2', { infer: true });
+    this.store = r2 ? new R2ImageStore(r2) : this.disk;
     this.dailyLimit = config.get('UPLOAD_DAILY_LIMIT', { infer: true });
+  }
+
+  get directory(): string {
+    return this.disk.directory;
   }
 
   /**
@@ -61,7 +99,11 @@ export class UploadsService {
    * upload is recorded, with who made it; a user can make UPLOAD_DAILY_LIMIT
    * of them in 24 hours.
    */
-  async saveImage(userId: string, bytes: Buffer): Promise<{ url: string }> {
+  async saveImage(
+    userId: string,
+    bytes: Buffer,
+    purpose: ImagePurpose = 'post',
+  ): Promise<{ url: string }> {
     const recent = await this.prisma.upload.count({
       where: { userId, createdAt: { gt: new Date(Date.now() - DAY_MS) } },
     });
@@ -79,19 +121,26 @@ export class UploadsService {
       );
     }
 
-    const clean = await this.rewrite(bytes, extension);
-    const name = `${createHash('sha256').update(clean).digest('hex')}.${extension}`;
-    await mkdir(this.directory, { recursive: true });
+    const { bytes: clean, extension: stored } =
+      purpose === 'post'
+        ? { bytes: await this.rewrite(bytes, extension), extension }
+        : {
+            bytes: await this.shape(bytes, purpose),
+            extension: 'webp' as const,
+          };
+    const name = `${createHash('sha256').update(clean).digest('hex')}.${stored}`;
     try {
-      await writeFile(resolve(this.directory, name), clean, { flag: 'wx' });
-    } catch (error) {
-      // Already stored: same content, same name
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      await this.store.put(name, clean, CONTENT_TYPES[stored]);
+    } catch {
+      throw new HttpException(
+        'The image could not be stored. Try again in a moment.',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
     }
     await this.prisma.upload.create({
       data: { userId, fileName: name, bytes: clean.length },
     });
-    return { url: this.urlOf(name) };
+    return { url: this.store.baseUrl + name };
   }
 
   /**
@@ -99,10 +148,19 @@ export class UploadsService {
    * the file is still there. Null for anything else.
    */
   async storedNameOf(url: string): Promise<string | null> {
-    const prefix = `${this.publicApiUrl}/uploads/`;
-    if (!url.startsWith(prefix)) return null;
-    const name = url.slice(prefix.length);
-    return (await this.exists(name)) ? name : null;
+    // The store in use, or the folder, which still serves older images
+    for (const store of new Set<ImageStore>([this.store, this.disk])) {
+      if (!url.startsWith(store.baseUrl)) continue;
+      const name = url.slice(store.baseUrl.length);
+      if (!STORED_NAME_PATTERN.test(name)) return null;
+      const found =
+        store === this.disk
+          ? await this.disk.has(name)
+          : // R2 is not asked: what was stored is on record
+            (await this.prisma.upload.count({ where: { fileName: name } })) > 0;
+      return found ? name : null;
+    }
+    return null;
   }
 
   /**
@@ -125,16 +183,24 @@ export class UploadsService {
     }
   }
 
-  private urlOf(name: string): string {
-    return `${this.publicApiUrl}/uploads/${name}`;
+  private async exists(name: string): Promise<boolean> {
+    return STORED_NAME_PATTERN.test(name) && this.disk.has(name);
   }
 
-  private async exists(name: string): Promise<boolean> {
-    if (!STORED_NAME_PATTERN.test(name)) return false;
-    return stat(resolve(this.directory, name)).then(
-      (file) => file.isFile(),
-      () => false,
-    );
+  /** A profile picture or banner: cut to its shape, as a small WebP. */
+  private async shape(
+    bytes: Buffer,
+    purpose: Exclude<ImagePurpose, 'post'>,
+  ): Promise<Buffer> {
+    try {
+      return await sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS })
+        .rotate()
+        .resize({ ...SHAPES[purpose], fit: 'cover', position: 'attention' })
+        .webp({ quality: 82 })
+        .toBuffer();
+    } catch {
+      throw new BadRequestException('The image could not be read');
+    }
   }
 
   private async rewrite(

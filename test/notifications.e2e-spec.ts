@@ -133,6 +133,7 @@ describe('Notifications (e2e)', () => {
           verified: false,
           identityVerified: false,
           humanVerified: false,
+          worldIdVerified: false,
           bio: '',
         },
       ],

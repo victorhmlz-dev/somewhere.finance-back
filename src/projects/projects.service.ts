@@ -134,11 +134,29 @@ export class ProjectsService {
     }
   }
 
+  /**
+   * The team goes with the project. Its official community stays, no longer
+   * official, and the team stops moderating it.
+   */
   async unclaim(userId: string, projectId: string): Promise<void> {
-    const { count } = await this.prisma.project.deleteMany({
-      where: { id: projectId, ownerId: userId },
+    await this.prisma.$transaction(async (tx) => {
+      const project = await tx.project.findFirst({
+        where: { id: projectId, ownerId: userId },
+        include: { members: true, community: { select: { id: true } } },
+      });
+      if (!project) throw new NotFoundException('Project not found');
+      if (project.community) {
+        await tx.communityMember.updateMany({
+          where: {
+            communityId: project.community.id,
+            userId: { in: project.members.map((member) => member.userId) },
+            role: 'moderator',
+          },
+          data: { role: 'member' },
+        });
+      }
+      await tx.project.delete({ where: { id: projectId } });
     });
-    if (count === 0) throw new NotFoundException('Project not found');
   }
 
   async ofUser(userId: string): Promise<ProjectView[]> {

@@ -916,20 +916,25 @@ describe('Launchpad (e2e)', () => {
 
       await api(fan.session).put(`/launches/${id}/reactions/heart`).expect(400);
       await api().put(`/launches/${id}/reactions/rocket`).expect(401);
+      await api(fan.session).put(`/launches/${id}/reactions/gem`).expect(200);
+      // One reaction per user: another emoji replaces it
+      const replaced = await api(fan.session)
+        .put(`/launches/${id}/reactions/rocket`)
+        .expect(200);
+      // Reacting twice with the same emoji changes nothing
       await api(fan.session)
         .put(`/launches/${id}/reactions/rocket`)
         .expect(200);
-      const both = await api(fan.session)
-        .put(`/launches/${id}/reactions/gem`)
-        .expect(200);
-      // Reacting twice with the same emoji changes nothing
-      await api(fan.session).put(`/launches/${id}/reactions/gem`).expect(200);
-      expect(count(both.body.reactions, 'rocket')).toEqual({
+      expect(count(replaced.body.reactions, 'rocket')).toEqual({
         kind: 'rocket',
         count: 1,
         reacted: true,
       });
-      expect(count(both.body.reactions, 'gem')?.count).toBe(1);
+      expect(count(replaced.body.reactions, 'gem')).toEqual({
+        kind: 'gem',
+        count: 0,
+        reacted: false,
+      });
       const seenByCreator = await api(creator.session)
         .get(`/launches/${id}`)
         .expect(200);
@@ -963,10 +968,10 @@ describe('Launchpad (e2e)', () => {
         ),
       ).toEqual([
         ['reaction', 'fire', comment.body.id],
-        ['reaction', 'gem', null],
         ['reaction', 'rocket', null],
       ]);
 
+      // Removing an emoji the user no longer has changes nothing
       await api(fan.session)
         .delete(`/launches/${id}/reactions/gem`)
         .expect(200);

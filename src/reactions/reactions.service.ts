@@ -33,17 +33,19 @@ const targetId = (target: ReactionTarget) =>
   'postId' in target ? target.postId : target.launchId;
 
 /**
- * Emoji reactions. A user can react to the same thing with several emojis,
- * but with each one once; reacting again with it changes nothing.
+ * Emoji reactions: one per user and post or launch. Reacting with another
+ * emoji replaces it; reacting again with the same one changes nothing.
  */
 @Injectable()
 export class ReactionsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Adds or removes one reaction. `ownerId` is the user who hears about it:
-   * the author of the post or the creator of the launch, if they have a
-   * profile. Nothing happens when the reaction was already as asked.
+   * Sets or removes the user's reaction. Setting another emoji replaces the
+   * one they had. `ownerId` is the user who hears about it: the author of
+   * the post or the creator of the launch, if they have a profile, and
+   * their notification follows the change. Nothing happens when the
+   * reaction was already as asked.
    */
   async set(
     userId: string,
@@ -52,22 +54,36 @@ export class ReactionsService {
     on: boolean,
     ownerId: string | null,
   ): Promise<void> {
-    const where = { userId, kind, ...target };
+    const eventOf = (reaction: ReactionKind) => ({
+      recipientId: ownerId!,
+      actorId: userId,
+      type: 'reaction' as const,
+      reaction,
+      ...target,
+    });
     await this.prisma.$transaction(async (tx) => {
-      const { count } = on
-        ? await tx.reaction.createMany({ data: [where], skipDuplicates: true })
-        : await tx.reaction.deleteMany({ where });
-      if (count === 0 || !ownerId) return;
+      if (!on) {
+        const { count } = await tx.reaction.deleteMany({
+          where: { userId, kind, ...target },
+        });
+        if (count > 0 && ownerId) await removeNotification(tx, eventOf(kind));
+        return;
+      }
 
-      const event = {
-        recipientId: ownerId,
-        actorId: userId,
-        type: 'reaction' as const,
-        reaction: kind,
-        ...target,
-      };
-      if (on) await addNotification(tx, event);
-      else await removeNotification(tx, event);
+      const current = await tx.reaction.findFirst({
+        where: { userId, ...target },
+      });
+      if (current?.kind === kind) return;
+      if (current) {
+        await tx.reaction.delete({ where: { id: current.id } });
+        if (ownerId) await removeNotification(tx, eventOf(current.kind));
+      }
+      // The unique index keeps one even if two changes cross
+      const { count } = await tx.reaction.createMany({
+        data: [{ userId, kind, ...target }],
+        skipDuplicates: true,
+      });
+      if (count > 0 && ownerId) await addNotification(tx, eventOf(kind));
     });
   }
 

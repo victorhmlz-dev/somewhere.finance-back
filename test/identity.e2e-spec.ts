@@ -222,7 +222,48 @@ describe('Identity, Dev Score and projects (e2e)', () => {
       .expect(400);
   });
 
+  it('sums up trust for the card beside the author, confirmed reports included', async () => {
+    // Moderators confirm a report on one of the launches still trading
+    const kept = await prisma.tokenLaunch.findFirstOrThrow({
+      where: { creatorAddress, liquidityPulledAt: null },
+    });
+    await prisma.rugReport.create({
+      data: {
+        reporterId: stranger.user.id,
+        chain: kept.chain,
+        tokenAddress: kept.tokenAddress,
+        reason: 'creator_dumped',
+        status: 'confirmed',
+      },
+    });
+
+    const [{ body: trust }, { body: identity }] = await Promise.all([
+      api()
+        .get(`/users/${creator.user.handle.toUpperCase()}/trust`)
+        .expect(200),
+      api().get(`/users/${creator.user.handle}/identity`).expect(200),
+    ]);
+    expect(trust).toMatchObject({
+      handle: creator.user.handle,
+      identityVerified: false,
+      verified: false,
+      devScore: {
+        score: identity.devScore.score,
+        level: identity.devScore.level,
+      },
+      launches: 4,
+      rugs: 2,
+      confirmedReports: 1,
+      wallets: identity.wallets.length,
+      projects: identity.projects.length,
+    });
+    // Only figures: no list of wallets or launches
+    expect(trust).not.toHaveProperty('reasons');
+    expect(Array.isArray(trust.wallets)).toBe(false);
+  });
+
   it('answers 404 for an identity nobody has', async () => {
     await api().get('/users/nobody_here_x/identity').expect(404);
+    await api().get('/users/nobody_here_x/trust').expect(404);
   });
 });

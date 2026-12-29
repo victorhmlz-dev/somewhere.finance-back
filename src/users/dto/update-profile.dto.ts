@@ -50,4 +50,10 @@ export class UpdateProfileDto {
   @IsString()
   @MaxLength(2048)
   avatar?: string | null;
+
+  /** As `avatar`, for the wide image at the top of the profile. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  banner?: string | null;
 }

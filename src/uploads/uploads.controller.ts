@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
   Res,
   UploadedFile,
   UseGuards,
@@ -14,7 +15,11 @@ import type { Response } from 'express';
 import { AuthGuard, type AuthenticatedUser } from '../auth/auth.guard.js';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { LimitPerMinute, RATE_LIMITS } from '../common/rate-limits.js';
-import { UploadsService } from './uploads.service.js';
+import {
+  IMAGE_PURPOSES,
+  type ImagePurpose,
+  UploadsService,
+} from './uploads.service.js';
 
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
@@ -32,6 +37,7 @@ export class UploadsController {
   /**
    * Takes one image, sent as multipart form data in the field `file`, and
    * returns `{ url }`. The link is what profiles, posts and launches store.
+   * `?purpose=avatar` or `banner` cuts it to that shape; a post by default.
    */
   @LimitPerMinute(RATE_LIMITS.uploads)
   @Post('images')
@@ -44,10 +50,20 @@ export class UploadsController {
   uploadImage(
     @CurrentUser() currentUser: AuthenticatedUser,
     @UploadedFile() file?: ReceivedFile,
+    @Query('purpose') purpose: string = 'post',
   ) {
     if (!file)
       throw new BadRequestException('Send the image in the field "file"');
-    return this.uploads.saveImage(currentUser.id, file.buffer);
+    if (!IMAGE_PURPOSES.includes(purpose as ImagePurpose)) {
+      throw new BadRequestException(
+        `purpose must be one of ${IMAGE_PURPOSES.join(', ')}`,
+      );
+    }
+    return this.uploads.saveImage(
+      currentUser.id,
+      file.buffer,
+      purpose as ImagePurpose,
+    );
   }
 
   @Get(':name')

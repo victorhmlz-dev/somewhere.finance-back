@@ -32,3 +32,9 @@ process.env.WORLD_ID_RP_ID = '';
 process.env.WORLD_ID_SIGNING_KEY = '';
 process.env.WORLD_ID_ACTION = '';
 process.env.WORLD_ID_ENVIRONMENT = '';
+// Nor the R2 bucket: images go to the temporary folder above
+process.env.R2_ACCOUNT_ID = '';
+process.env.R2_ACCESS_KEY_ID = '';
+process.env.R2_SECRET_ACCESS_KEY = '';
+process.env.R2_BUCKET = '';
+process.env.R2_PUBLIC_URL = '';

@@ -28,6 +28,12 @@ export class IdentityController {
     private readonly walletLinks: WalletLinkService,
   ) {}
 
+  /** Public: the few figures of the card beside every author. */
+  @Get(':handle/trust')
+  trust(@Param('handle') handle: string) {
+    return this.identity.trustOf(handle);
+  }
+
   /** Public: anyone can see who someone is on chain. */
   @Get(':handle/identity')
   of(@Param('handle') handle: string) {

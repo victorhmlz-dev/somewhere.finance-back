@@ -209,7 +209,8 @@ export class RugReportsService {
       where: { id: userId },
       select: { role: true },
     });
-    if (user?.role !== 'moderator') {
+    // Admins hold every privilege, moderation included.
+    if (user?.role !== 'moderator' && user?.role !== 'admin') {
       throw new ForbiddenException('Only moderators can do this');
     }
   }

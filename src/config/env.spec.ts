@@ -24,6 +24,7 @@ describe('validateEnv', () => {
       PRIVY_APP_ID: null,
       DIDIT: null,
       WORLD_ID: null,
+      R2: null,
       // Without it, a creator's history starts with the Radar
       ETHERSCAN_API_KEY: null,
       ETHERSCAN_CHAINS: ['ethereum'],
@@ -82,5 +83,31 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...required, JWT_SECRET: 'short' })).toThrow(
       /JWT_SECRET/,
     );
+  });
+
+  it('takes all of R2 or none of it', () => {
+    const r2 = {
+      R2_ACCOUNT_ID: 'a'.repeat(32),
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_BUCKET: 'images',
+      R2_PUBLIC_URL: 'https://img.example.com/',
+    };
+    expect(validateEnv({ ...required, ...r2 }).R2).toEqual({
+      accountId: 'a'.repeat(32),
+      accessKeyId: 'key',
+      secretAccessKey: 'secret',
+      bucket: 'images',
+      publicUrl: 'https://img.example.com',
+    });
+    expect(() => validateEnv({ ...required, ...r2, R2_BUCKET: '' })).toThrow(
+      /R2_ACCOUNT_ID/,
+    );
+    expect(() =>
+      validateEnv({ ...required, ...r2, R2_PUBLIC_URL: 'http://x.test' }),
+    ).toThrow(/R2_PUBLIC_URL/);
+    expect(() =>
+      validateEnv({ ...required, ...r2, R2_ACCOUNT_ID: 'nope' }),
+    ).toThrow(/R2_ACCOUNT_ID/);
   });
 });

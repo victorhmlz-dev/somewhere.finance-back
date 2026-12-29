@@ -19,6 +19,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ReactionsService } from '../reactions/reactions.service.js';
 import { UploadsService } from '../uploads/uploads.service.js';
+import { standingIn } from '../communities/community-access.js';
 import { CreatePostDto } from './dto/create-post.dto.js';
 import { extractHashtags } from './hashtags.js';
 import { extractMentions } from './mentions.js';
@@ -53,9 +54,17 @@ export class PostsService {
         'A reply belongs to the launch of the post it replies to',
       );
     }
+    if (dto.launchId && dto.communityId) {
+      throw new BadRequestException(
+        'A post comments on a launch or goes in a community, not both',
+      );
+    }
     const parent = dto.replyToId
       ? await this.assertExists(dto.replyToId)
       : null;
+    // A reply goes where the post it replies to is
+    const communityId = parent ? parent.communityId : dto.communityId;
+    if (communityId) await this.assertCanPostIn(communityId, authorId);
     const launchId = parent ? parent.launchId : dto.launchId;
     const launch = launchId
       ? await this.prisma.launch.findUnique({ where: { id: launchId } })
@@ -84,6 +93,7 @@ export class PostsService {
           imageUrl: dto.image,
           parentId: parent?.id,
           launchId: launch?.id,
+          communityId,
           hashtags: { create: extractHashtags(text) },
         },
       });
@@ -139,7 +149,8 @@ export class PostsService {
    */
   async remove(userId: string, id: string): Promise<void> {
     const post = await this.assertExists(id);
-    if (post.authorId !== userId) {
+    const byAuthor = post.authorId === userId;
+    if (!byAuthor && !(await this.canRemoveOthers(userId, post.communityId))) {
       throw new ForbiddenException('Only the author can delete a post');
     }
 
@@ -149,6 +160,16 @@ export class PostsService {
         data: { deletedAt: new Date(), text: '', imageUrl: null },
       });
       if (count === 0) return;
+      if (!byAuthor) {
+        await tx.auditLog.create({
+          data: {
+            actorId: userId,
+            action: 'post.removed',
+            targetUserId: post.authorId,
+            details: { postId: id, communityId: post.communityId },
+          },
+        });
+      }
       await tx.postHashtag.deleteMany({ where: { postId: id } });
       await tx.notification.deleteMany({ where: { postId: id } });
       if (!post.parentId) return;
@@ -281,6 +302,43 @@ export class PostsService {
       select: { userId: true },
     });
     return wallet?.userId ?? null;
+  }
+
+  /**
+   * Only active members post in a community, and only active members reply
+   * in it. Somewhere's admins hold every privilege.
+   */
+  private async assertCanPostIn(
+    communityId: string,
+    userId: string,
+  ): Promise<void> {
+    const community = await this.prisma.community.findUnique({
+      where: { id: communityId },
+      select: { id: true },
+    });
+    if (!community) throw new NotFoundException('Community not found');
+    const standing = await standingIn(this.prisma, communityId, userId);
+    if (standing.status !== 'active' && !standing.isAdmin) {
+      throw new ForbiddenException('Join the community to post or reply in it');
+    }
+  }
+
+  /**
+   * Somebody else's post can be removed by Somewhere's admins, and in a
+   * community by its owner and moderators.
+   */
+  private async canRemoveOthers(
+    userId: string,
+    communityId: string | null,
+  ): Promise<boolean> {
+    if (communityId) {
+      return (await standingIn(this.prisma, communityId, userId)).canModerate;
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    return user?.role === 'admin';
   }
 
   private async assertExists(id: string) {

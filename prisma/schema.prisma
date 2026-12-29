@@ -34,6 +34,8 @@ enum UserRole {
   user
   // Decides on rug reports.
   moderator
+  // Grants the Somewhere badge. Set by hand in the database, never by the app.
+  admin
 }
 
 model User {
@@ -43,6 +45,10 @@ model User {
   name              String         @db.VarChar(50)
   bio               String         @default("") @db.VarChar(160)
   avatarUrl         String?        @map("avatar_url")
+  // The wide image at the top of the profile
+  bannerUrl         String?        @map("banner_url")
+  /// The Somewhere badge: an account Somewhere itself vouches for, granted
+  /// by hand by an admin, and only to a verified identity
   verified          Boolean        @default(false)
   identityStatus    IdentityStatus @default(unverified) @map("identity_status")
   // The provider's session, to match its answers to the account.
@@ -78,21 +84,26 @@ model User {
   reposts              Repost[]
   notifications        Notification[]         @relation("received")
   notificationsCaused  Notification[]         @relation("caused")
+  communitiesOwned     Community[]
+  communityMemberships CommunityMember[]
+  projectMemberships   ProjectMember[]
 
   @@map("users")
 }
 
 // A post, or a reply when `parentId` is set.
 model Post {
-  id       String  @id @default(uuid(7)) @db.Uuid
-  authorId String  @map("author_id") @db.Uuid
+  id          String  @id @default(uuid(7)) @db.Uuid
+  authorId    String  @map("author_id") @db.Uuid
   // Empty when the post is only an image.
-  text     String  @db.VarChar(280)
-  imageUrl String? @map("image_url")
-  parentId String? @map("parent_id") @db.Uuid
+  text        String  @db.VarChar(280)
+  imageUrl    String? @map("image_url")
+  parentId    String? @map("parent_id") @db.Uuid
   // Set when the post is a comment on a launch, or a reply in one of its
   // conversations. No foreign key: launches can be read from the chain again.
-  launchId String? @map("launch_id") @db.Uuid
+  launchId    String? @map("launch_id") @db.Uuid
+  // Set when the post was made in a community, or is a reply to one that was.
+  communityId String? @map("community_id") @db.Uuid
 
   // Kept in step with replies, reposts and likes, in the same transaction as
   // each change.
@@ -113,10 +124,12 @@ model Post {
   hashtags      PostHashtag[]
   notifications Notification[]
   reactions     Reaction[]
+  community     Community?     @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
   @@index([authorId, id])
   @@index([parentId, id])
   @@index([launchId, id])
+  @@index([communityId, id])
   @@map("posts")
 }
 
@@ -374,8 +387,9 @@ model Reaction {
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   post Post? @relation(fields: [postId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, postId, kind])
-  @@unique([userId, launchId, kind])
+  // One reaction per user and post or launch: another emoji replaces it.
+  @@unique([userId, postId])
+  @@unique([userId, launchId])
   @@index([postId])
   @@index([launchId])
   @@map("reactions")
@@ -768,9 +782,119 @@ model Project {
   symbol         String?  @db.VarChar(20)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner     User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  members   ProjectMember[]
+  community Community?
 
   @@unique([chain, tokenAddress])
   @@index([ownerId])
   @@map("projects")
+}
+
+enum TeamMemberStatus {
+  // Asked by the owner, not answered yet.
+  invited
+  active
+}
+
+// The team of a project, besides its owner: accounts with a verified identity
+// who accepted the owner's invitation. The project's reputation is theirs too.
+model ProjectMember {
+  projectId String           @map("project_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  status    TeamMemberStatus @default(invited)
+  // What they do in the team, e.g. "Developer". Optional.
+  title     String?          @db.VarChar(40)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  joinedAt  DateTime?        @map("joined_at") @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId, status])
+  @@map("project_members")
+}
+
+enum CommunityJoinPolicy {
+  open
+  // Each request waits for the owner or a moderator.
+  approval
+}
+
+enum CommunityRole {
+  owner
+  moderator
+  member
+}
+
+enum CommunityMemberStatus {
+  active
+  // Asked to join a community that approves each member.
+  pending
+  // Removed by the owner or a moderator: cannot ask again.
+  banned
+}
+
+// A group with its own posts. Official when it belongs to a claimed project:
+// then its owner is the project's and its team the project's team.
+model Community {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  // Its address, /communities/<slug>. Stored in lowercase.
+  slug         String              @unique @db.VarChar(30)
+  name         String              @db.VarChar(50)
+  description  String              @default("") @db.VarChar(280)
+  avatarUrl    String?             @map("avatar_url")
+  bannerUrl    String?             @map("banner_url")
+  joinPolicy   CommunityJoinPolicy @default(open) @map("join_policy")
+  ownerId      String              @map("owner_id") @db.Uuid
+  // Set for an official community. Null again if the project is unclaimed.
+  projectId    String?             @unique @map("project_id") @db.Uuid
+  // Active members, owner included. Kept in step with `community_members`.
+  membersCount Int                 @default(0) @map("members_count")
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  owner   User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  project Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  members CommunityMember[]
+  posts   Post[]
+
+  @@index([ownerId])
+  @@index([membersCount, id])
+  @@map("communities")
+}
+
+model CommunityMember {
+  // Its own id orders members by when they joined or asked.
+  id          String                @id @default(uuid(7)) @db.Uuid
+  communityId String                @map("community_id") @db.Uuid
+  userId      String                @map("user_id") @db.Uuid
+  role        CommunityRole         @default(member)
+  status      CommunityMemberStatus @default(active)
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([communityId, userId])
+  @@index([communityId, status, id])
+  @@index([userId, status])
+  @@map("community_members")
+}
+
+// What was done to whom, and by whom: the trail of sensitive actions. Plain
+// ids, no relations, so the trail outlives the accounts it names.
+model AuditLog {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  // Null when the system acted.
+  actorId      String?  @map("actor_id") @db.Uuid
+  // E.g. "badge.granted".
+  action       String   @db.VarChar(64)
+  targetUserId String?  @map("target_user_id") @db.Uuid
+  details      Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([targetUserId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_log")
 }

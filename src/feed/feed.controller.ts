@@ -84,3 +84,18 @@ export class UserPostsController {
     return this.feed.byUser(handle, query, viewer?.id);
   }
 }
+
+@Controller('communities/:slug/posts')
+export class CommunityPostsController {
+  constructor(private readonly feed: FeedService) {}
+
+  @Get()
+  @UseGuards(OptionalAuthGuard)
+  list(
+    @Param('slug') slug: string,
+    @Query() query: PaginationQueryDto,
+    @CurrentUser() viewer?: AuthenticatedUser,
+  ) {
+    return this.feed.byCommunity(slug, query, viewer?.id);
+  }
+}

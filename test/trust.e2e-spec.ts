@@ -165,6 +165,18 @@ describe('Verification, rug reports and Points (e2e)', () => {
 
     // Only moderators see and decide
     await apiClient(app, verified).get('/rug-reports/pending').expect(403);
+    // Admins hold every privilege, moderation included
+    await prisma.user.update({
+      where: { id: withoutWebhook.user.id },
+      data: { role: 'admin' },
+    });
+    await apiClient(app, withoutWebhook)
+      .get('/rug-reports/pending')
+      .expect(200);
+    await prisma.user.update({
+      where: { id: withoutWebhook.user.id },
+      data: { role: 'user' },
+    });
     const pending = await apiClient(app, moderator)
       .get('/rug-reports/pending')
       .expect(200);

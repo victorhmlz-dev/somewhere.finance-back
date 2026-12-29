@@ -1,5 +1,9 @@
 import type { User, Wallet } from '../generated/prisma/client.js';
-import { isHumanVerified, isIdentityVerified } from './identity-level.js';
+import {
+  isHumanVerified,
+  isIdentityVerified,
+  isWorldIdVerified,
+} from './identity-level.js';
 
 /** A user as shown in lists: followers, following, post authors. */
 export interface UserSummary {
@@ -15,11 +19,15 @@ export interface UserSummary {
   identityVerified: boolean;
   /** Whether the account is one unique human (World ID, or an identity). */
   humanVerified: boolean;
+  /** Whether World ID proved it, whatever the identity: its own badge. */
+  worldIdVerified: boolean;
   bio: string;
 }
 
 /** A user as the front expects it (see `currentUserData.js` in the front). */
 export interface UserProfile extends UserSummary {
+  /** The wide image at the top of the profile. */
+  banner: string | null;
   walletAddress: string | null;
   joinedAt: string;
   followingCount: number;
@@ -32,9 +40,11 @@ export function toUserSummary(user: User): UserSummary {
     name: user.name,
     handle: user.handle,
     avatar: user.avatarUrl,
-    verified: user.verified,
+    // The Somewhere badge goes with the identity it was granted to
+    verified: user.verified && isIdentityVerified(user),
     identityVerified: isIdentityVerified(user),
     humanVerified: isHumanVerified(user),
+    worldIdVerified: isWorldIdVerified(user),
     bio: user.bio,
   };
 }
@@ -77,6 +87,7 @@ export function toUserProfile(user: User & { wallets: Wallet[] }): UserProfile {
 
   return {
     ...toUserSummary(user),
+    banner: user.bannerUrl,
     walletAddress: primaryWallet?.address ?? null,
     joinedAt: user.createdAt.toISOString(),
     followingCount: user.followingCount,

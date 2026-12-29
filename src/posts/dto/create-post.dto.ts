@@ -29,4 +29,12 @@ export class CreatePostDto {
   @IsOptional()
   @IsUUID()
   launchId?: string;
+
+  /**
+   * Id of the community to post in; the author must be in it. A reply needs
+   * none: it belongs to the community of the post it replies to.
+   */
+  @IsOptional()
+  @IsUUID()
+  communityId?: string;
 }

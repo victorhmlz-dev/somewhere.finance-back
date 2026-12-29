@@ -20,6 +20,15 @@ export function isIdentityVerified(user: IdentityFields): boolean {
 }
 
 /**
+ * Whether World ID proved the account is one unique human. Apart from the
+ * identity: an account can have both, and shows both.
+ */
+export function isWorldIdVerified(user: IdentityFields): boolean {
+  if (user.identityStatus === 'restricted') return false;
+  return user.worldIdNullifier !== null;
+}
+
+/**
  * Whether the account is known to be one unique human: World ID, or a
  * verified identity, which proves it too.
  */

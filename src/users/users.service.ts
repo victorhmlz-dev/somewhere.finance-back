@@ -62,6 +62,7 @@ export class UsersService {
     dto: UpdateProfileDto,
   ): Promise<UserProfile> {
     if (dto.avatar) await this.uploads.assertOwnImage(dto.avatar, 'avatar');
+    if (dto.banner) await this.uploads.assertOwnImage(dto.banner, 'banner');
     try {
       const user = await this.prisma.user.update({
         where: { id: userId },
@@ -70,6 +71,7 @@ export class UsersService {
           handle: dto.handle,
           bio: dto.bio,
           avatarUrl: dto.avatar,
+          bannerUrl: dto.banner,
         },
         include: { wallets: true },
       });

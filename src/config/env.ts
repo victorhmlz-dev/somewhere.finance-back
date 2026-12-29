@@ -1,4 +1,5 @@
 import { type ChainConfig, parseChains } from './chains.js';
+import type { R2Config } from '../uploads/image-store.js';
 import type { DiditConfig } from '../verification/didit.js';
 import type { WorldIdConfig } from '../verification/world-id.js';
 
@@ -18,6 +19,11 @@ export interface Env {
   UPLOAD_DIR: string;
   /** Images a user can upload in 24 hours. */
   UPLOAD_DAILY_LIMIT: number;
+  /**
+   * The Cloudflare R2 bucket images are kept in. Null to keep them in
+   * UPLOAD_DIR, served by the API (development).
+   */
+  R2: R2Config | null;
   /** Whether requests per IP are limited. Off only in tests. */
   RATE_LIMIT_ENABLED: boolean;
   /**
@@ -117,6 +123,41 @@ function parseWorldId(raw: Record<string, unknown>): WorldIdConfig | null {
   };
 }
 
+function parseR2(raw: Record<string, unknown>): R2Config | null {
+  const accountId = text(raw.R2_ACCOUNT_ID);
+  const accessKeyId = text(raw.R2_ACCESS_KEY_ID);
+  const secretAccessKey = text(raw.R2_SECRET_ACCESS_KEY);
+  const bucket = text(raw.R2_BUCKET);
+  const publicUrl = text(raw.R2_PUBLIC_URL);
+  const values = [accountId, accessKeyId, secretAccessKey, bucket, publicUrl];
+  const given = values.filter(Boolean).length;
+  if (given === 0) return null;
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !publicUrl) {
+    throw new Error(
+      'Set all of R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET and R2_PUBLIC_URL, or none',
+    );
+  }
+  if (!/^[0-9a-f]{32}$/.test(accountId)) {
+    throw new Error('R2_ACCOUNT_ID must be the 32-character account id');
+  }
+  let url: URL;
+  try {
+    url = new URL(publicUrl);
+  } catch {
+    throw new Error('R2_PUBLIC_URL must be a URL');
+  }
+  if (url.protocol !== 'https:' || url.search || url.hash) {
+    throw new Error('R2_PUBLIC_URL must be an https address, with no query');
+  }
+  return {
+    accountId,
+    accessKeyId,
+    secretAccessKey,
+    bucket,
+    publicUrl: publicUrl.replace(/\/+$/, ''),
+  };
+}
+
 const ONE_WEEK_IN_SECONDS = 60 * 60 * 24 * 7;
 
 // Runs once at startup, so a missing or malformed variable stops the app
@@ -199,6 +240,7 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     INDEXER_POLL_MS: indexerPollMs,
     UPLOAD_DIR: uploadDir,
     UPLOAD_DAILY_LIMIT: uploadDailyLimit,
+    R2: parseR2(raw),
     RATE_LIMIT_ENABLED: rateLimit === 'true',
     LAUNCH_TRACKING_ENABLED: launchTracking === 'true',
     TRUST_PROXY: trustProxy,

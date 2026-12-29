@@ -58,6 +58,8 @@ export interface LaunchView {
 export interface CreatorHistory {
   devScore: DevScore;
   launches: LaunchView[];
+  /** Launches Somewhere's moderators confirmed as rugs, from reports. */
+  confirmedRugs: number;
 }
 
 /**
@@ -214,6 +216,9 @@ export class LaunchHistoryService
       launches: launches
         .slice(0, listed)
         .map((launch) => this.toView(launch, rugs)),
+      confirmedRugs: launches.filter((launch) =>
+        rugs.has(`${launch.chain}:${launch.tokenAddress}`),
+      ).length,
     };
   }
 

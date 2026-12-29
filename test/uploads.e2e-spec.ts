@@ -141,6 +141,34 @@ describe('Uploads (e2e)', () => {
     ).toMatchObject({ width: 2048, height: 683 });
   });
 
+  it('cuts a profile picture and a banner to their shape, as small WebP files', async () => {
+    const photo = await sharp({
+      create: { width: 3000, height: 2000, channels: 3, background: '#335' },
+    })
+      .jpeg()
+      .toBuffer();
+    const send = (purpose: string) =>
+      api(session)
+        .post(`/uploads/images?purpose=${purpose}`)
+        .attach('file', photo, {
+          filename: 'photo.jpg',
+          contentType: 'image/jpeg',
+        });
+
+    const avatar = await send('avatar').expect(201);
+    expect(avatar.body.url).toMatch(/\.webp$/);
+    expect(
+      await sharp(await download(avatar.body.url)).metadata(),
+    ).toMatchObject({ format: 'webp', width: 400, height: 400 });
+
+    const banner = await send('banner').expect(201);
+    expect(
+      await sharp(await download(banner.body.url)).metadata(),
+    ).toMatchObject({ format: 'webp', width: 1500, height: 500 });
+
+    await send('wallpaper').expect(400);
+  });
+
   it('rejects what is not an image', async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     await upload(svg, 'logo.png', 'image/png').expect(400);

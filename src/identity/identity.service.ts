@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { DevScore } from '../dev-score/dev-score.js';
+import type { DevScore, DevScoreLevel } from '../dev-score/dev-score.js';
 import {
   LaunchHistoryService,
   type LaunchView,
@@ -15,9 +15,15 @@ import {
   type ProjectView,
 } from '../projects/projects.service.js';
 import {
+  TeamService,
+  type TeamMembershipView,
+} from '../projects/team.service.js';
+import {
   isHumanVerified,
   isIdentityVerified,
+  isWorldIdVerified,
 } from '../users/identity-level.js';
+import { toUserSummary, type UserSummary } from '../users/user-profile.js';
 
 /**
  * Who someone is on chain: the wallets they chose to show, how reliable
@@ -27,6 +33,9 @@ export interface IdentityView {
   handle: string;
   identityVerified: boolean;
   humanVerified: boolean;
+  worldIdVerified: boolean;
+  /** The Somewhere badge. */
+  verified: boolean;
   joinedAt: string;
   wallets: { family: WalletFamily; address: string }[];
   /** From the launches of every wallet of the account, shown or not. */
@@ -34,6 +43,27 @@ export interface IdentityView {
   /** Only the launches of the wallets shown. */
   launches: LaunchView[];
   projects: ProjectView[];
+  /** Projects of others whose team they are in. */
+  teams: TeamMembershipView[];
+}
+
+/**
+ * How far someone can be trusted, in a few figures: what the card beside
+ * every author shows. Everything comes from the database, so it is cheap.
+ */
+export interface TrustView extends UserSummary {
+  joinedAt: string;
+  followersCount: number;
+  devScore: { score: number | null; level: DevScoreLevel | 'not-rated' };
+  /** Tokens created by any wallet of the account, hidden ones included. */
+  launches: number;
+  /** Pulled liquidity, or confirmed by moderators. */
+  rugs: number;
+  /** Rugs confirmed by moderators from users' reports. */
+  confirmedReports: number;
+  /** Wallets shown on the profile. */
+  wallets: number;
+  projects: number;
 }
 
 @Injectable()
@@ -42,6 +72,7 @@ export class IdentityService {
     private readonly prisma: PrismaService,
     private readonly history: LaunchHistoryService,
     private readonly projects: ProjectsService,
+    private readonly team: TeamService,
   ) {}
 
   async of(handle: string): Promise<IdentityView> {
@@ -53,7 +84,7 @@ export class IdentityService {
 
     const shown = user.wallets.filter((wallet) => wallet.isPublic);
     // Hiding a wallet never hides its rugs: the score counts them all
-    const [all, visible, projects] = await Promise.all([
+    const [all, visible, projects, teams] = await Promise.all([
       this.history.historyOf(
         user.wallets.map((wallet) => wallet.address),
         {
@@ -64,15 +95,47 @@ export class IdentityService {
         ? this.history.historyOf(shown.map((wallet) => wallet.address))
         : Promise.resolve({ launches: [] as LaunchView[] }),
       this.projects.ofUser(user.id),
+      this.team.membershipsOf(user.id),
     ]);
     return {
       handle: user.handle,
       identityVerified: isIdentityVerified(user),
       humanVerified: isHumanVerified(user),
+      worldIdVerified: isWorldIdVerified(user),
+      verified: user.verified && isIdentityVerified(user),
       joinedAt: user.createdAt.toISOString(),
       wallets: shown.map(({ family, address }) => ({ family, address })),
       devScore: all.devScore,
       launches: visible.launches,
+      projects,
+      teams,
+    };
+  }
+
+  async trustOf(handle: string): Promise<TrustView> {
+    const user = await this.prisma.user.findUnique({
+      where: { handle: handle.toLowerCase() },
+      include: { wallets: true },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    const [history, projects] = await Promise.all([
+      this.history.historyOf(
+        user.wallets.map((wallet) => wallet.address),
+        { listed: 0 },
+      ),
+      this.prisma.project.count({ where: { ownerId: user.id } }),
+    ]);
+    const { score, level, stats } = history.devScore;
+    return {
+      ...toUserSummary(user),
+      joinedAt: user.createdAt.toISOString(),
+      followersCount: user.followersCount,
+      devScore: { score, level },
+      launches: stats.launches,
+      rugs: stats.rugs,
+      confirmedReports: history.confirmedRugs,
+      wallets: user.wallets.filter((wallet) => wallet.isPublic).length,
       projects,
     };
   }

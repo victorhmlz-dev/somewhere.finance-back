@@ -6,11 +6,20 @@ import { toUserSummary, type UserSummary } from '../users/user-profile.js';
 export const POST_INCLUDE = {
   author: true,
   parent: { include: { author: true } },
+  community: { select: { id: true, slug: true, name: true } },
 } satisfies Prisma.PostInclude;
+
+/** The community a post was made in, enough to show and link it. */
+export interface PostCommunityView {
+  id: string;
+  slug: string;
+  name: string;
+}
 
 export type PostRow = Post & {
   author: User;
   parent: (Post & { author: User }) | null;
+  community: PostCommunityView | null;
 };
 
 /** The launch a post comments on, enough to show and link it. */
@@ -32,6 +41,8 @@ export interface PostView {
   replyTo: { id: string; handle: string } | null;
   /** Set when the post is a comment on a launch, or a reply in one. */
   launch: PostLaunchView | null;
+  /** Set when the post was made in a community, or replies in one. */
+  community: PostCommunityView | null;
   stats: { replies: number; reposts: number; likes: number; views: number };
   /** Both are false for anonymous requests. */
   isLiked: boolean;
@@ -61,6 +72,7 @@ export function toPostView(
       ? { id: post.parent.id, handle: post.parent.author.handle }
       : null,
     launch,
+    community: post.community,
     stats: {
       replies: post.repliesCount,
       reposts: post.repostsCount,
