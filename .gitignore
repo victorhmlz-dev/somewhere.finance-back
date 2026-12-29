@@ -19,3 +19,9 @@
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+
+# Uploaded images
+/uploads
+
+# Internal security history: describes weaknesses, never committed
+SECURITY-HISTORY.md

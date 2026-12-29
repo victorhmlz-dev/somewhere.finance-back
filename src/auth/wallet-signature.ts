@@ -4,7 +4,7 @@ import { getAddress, isAddress, verifyMessage } from 'viem';
 import { createSiweMessage } from 'viem/siwe';
 import type { WalletFamily } from '../generated/prisma/enums.js';
 
-const STATEMENT = 'Sign in to Somewhere Finance.';
+const SIGN_IN_STATEMENT = 'Sign in to Somewhere Finance.';
 
 // DER header that turns a raw 32-byte Ed25519 public key into an SPKI key.
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
@@ -41,7 +41,23 @@ export interface SignInMessageParams {
   nonce: string;
   issuedAt: Date;
   expiresAt: Date;
+  /** What signing does, shown by the wallet. Signing in by default. */
+  statement?: string;
 }
+
+/**
+ * The statement of a message that links a wallet to an account. It names
+ * the account, so someone tricked into signing it can see whose it is.
+ */
+export const linkStatement = (handle: string) =>
+  `Link this wallet to @${handle} on Somewhere Finance. Only sign it if @${handle} is your account.`;
+
+/**
+ * The statement of a message that makes another wallet the one that signs
+ * in to the account. Signed by the main wallet, which gives its place.
+ */
+export const primaryStatement = (handle: string, newAddress: string) =>
+  `Make ${newAddress} the main wallet of @${handle} on Somewhere Finance. Only the main wallet signs in to the account.`;
 
 /**
  * Builds the text the wallet signs. EVM uses EIP-4361 (Sign-In with Ethereum),
@@ -51,6 +67,7 @@ export interface SignInMessageParams {
 export function buildSignInMessage(params: SignInMessageParams): string {
   const { family, address, domain, uri, chainId, nonce, issuedAt, expiresAt } =
     params;
+  const statement = params.statement ?? SIGN_IN_STATEMENT;
 
   if (family === 'evm') {
     return createSiweMessage({
@@ -60,7 +77,7 @@ export function buildSignInMessage(params: SignInMessageParams): string {
       nonce,
       uri,
       version: '1',
-      statement: STATEMENT,
+      statement,
       issuedAt,
       expirationTime: expiresAt,
     });
@@ -70,7 +87,7 @@ export function buildSignInMessage(params: SignInMessageParams): string {
     `${domain} wants you to sign in with your Solana account:`,
     address,
     '',
-    STATEMENT,
+    statement,
     '',
     `URI: ${uri}`,
     'Version: 1',

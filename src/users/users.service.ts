@@ -16,7 +16,9 @@ import {
   removeNotification,
 } from '../notifications/notification-events.js';
 import { isUniqueViolation } from '../prisma/prisma-errors.js';
+import { PointsService } from '../points/points.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { UploadsService } from '../uploads/uploads.service.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import {
   toUserProfile,
@@ -35,7 +37,11 @@ export type ViewedUserSummary = UserSummary & ViewerRelation;
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly uploads: UploadsService,
+    private readonly points: PointsService,
+  ) {}
 
   async getProfile(
     handle: string,
@@ -55,6 +61,8 @@ export class UsersService {
     userId: string,
     dto: UpdateProfileDto,
   ): Promise<UserProfile> {
+    if (dto.avatar) await this.uploads.assertOwnImage(dto.avatar, 'avatar');
+    if (dto.banner) await this.uploads.assertOwnImage(dto.banner, 'banner');
     try {
       const user = await this.prisma.user.update({
         where: { id: userId },
@@ -63,9 +71,14 @@ export class UsersService {
           handle: dto.handle,
           bio: dto.bio,
           avatarUrl: dto.avatar,
+          bannerUrl: dto.banner,
         },
         include: { wallets: true },
       });
+      // A picture and a bio: the Points of a complete profile, once
+      if (user.avatarUrl && user.bio) {
+        await this.points.award(userId, 'profile_completed', 'profile');
+      }
       return toUserProfile(user);
     } catch (error) {
       if (isUniqueViolation(error)) {

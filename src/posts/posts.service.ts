@@ -11,16 +11,21 @@ import {
   toPage,
 } from '../common/pagination.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import type { ReactionKind } from '../generated/prisma/enums.js';
 import {
   addNotification,
   removeNotification,
 } from '../notifications/notification-events.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ReactionsService } from '../reactions/reactions.service.js';
+import { UploadsService } from '../uploads/uploads.service.js';
+import { standingIn } from '../communities/community-access.js';
 import { CreatePostDto } from './dto/create-post.dto.js';
 import { extractHashtags } from './hashtags.js';
 import { extractMentions } from './mentions.js';
 import {
   POST_INCLUDE,
+  type PostLaunchView,
   type PostRow,
   type PostView,
   toPostView,
@@ -32,15 +37,42 @@ const COUNTER = { like: 'likesCount', repost: 'repostsCount' } as const;
 
 @Injectable()
 export class PostsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reactions: ReactionsService,
+    private readonly uploads: UploadsService,
+  ) {}
 
   async create(authorId: string, dto: CreatePostDto): Promise<PostView> {
     const text = dto.text ?? '';
     if (!text && !dto.image) {
       throw new BadRequestException('A post needs text or an image');
     }
+    if (dto.image) await this.uploads.assertOwnImage(dto.image, 'image');
+    if (dto.replyToId && dto.launchId) {
+      throw new BadRequestException(
+        'A reply belongs to the launch of the post it replies to',
+      );
+    }
+    if (dto.launchId && dto.communityId) {
+      throw new BadRequestException(
+        'A post comments on a launch or goes in a community, not both',
+      );
+    }
     const parent = dto.replyToId
       ? await this.assertExists(dto.replyToId)
+      : null;
+    // A reply goes where the post it replies to is
+    const communityId = parent ? parent.communityId : dto.communityId;
+    if (communityId) await this.assertCanPostIn(communityId, authorId);
+    const launchId = parent ? parent.launchId : dto.launchId;
+    const launch = launchId
+      ? await this.prisma.launch.findUnique({ where: { id: launchId } })
+      : null;
+    if (launchId && !launch) throw new NotFoundException('Launch not found');
+    // The creator of the launch hears about every comment in it
+    const launchOwnerId = launch
+      ? await this.userOfWallet(launch.creatorAddress)
       : null;
     const mentioned = await this.prisma.user.findMany({
       where: { handle: { in: extractMentions(text) } },
@@ -60,6 +92,8 @@ export class PostsService {
           text,
           imageUrl: dto.image,
           parentId: parent?.id,
+          launchId: launch?.id,
+          communityId,
           hashtags: { create: extractHashtags(text) },
         },
       });
@@ -79,6 +113,18 @@ export class PostsService {
           ...event,
           type: 'mention',
           recipientId: user.id,
+        });
+      }
+      // Unless the creator already hears about it as a reply or a mention
+      const alreadyTold =
+        launchOwnerId === parent?.authorId ||
+        mentioned.some((user) => user.id === launchOwnerId);
+      if (launch && launchOwnerId && !alreadyTold) {
+        await addNotification(tx, {
+          ...event,
+          type: 'launch_comment',
+          recipientId: launchOwnerId,
+          launchId: launch.id,
         });
       }
       return created;
@@ -103,7 +149,8 @@ export class PostsService {
    */
   async remove(userId: string, id: string): Promise<void> {
     const post = await this.assertExists(id);
-    if (post.authorId !== userId) {
+    const byAuthor = post.authorId === userId;
+    if (!byAuthor && !(await this.canRemoveOthers(userId, post.communityId))) {
       throw new ForbiddenException('Only the author can delete a post');
     }
 
@@ -113,6 +160,16 @@ export class PostsService {
         data: { deletedAt: new Date(), text: '', imageUrl: null },
       });
       if (count === 0) return;
+      if (!byAuthor) {
+        await tx.auditLog.create({
+          data: {
+            actorId: userId,
+            action: 'post.removed',
+            targetUserId: post.authorId,
+            details: { postId: id, communityId: post.communityId },
+          },
+        });
+      }
       await tx.postHashtag.deleteMany({ where: { postId: id } });
       await tx.notification.deleteMany({ where: { postId: id } });
       if (!post.parentId) return;
@@ -151,6 +208,35 @@ export class PostsService {
     );
   }
 
+  /**
+   * The comments on a launch, newest first. Only the ones that start a
+   * conversation; their replies are read with `listReplies`.
+   */
+  async listLaunchComments(
+    launchId: string,
+    query: PaginationQueryDto,
+    viewerId?: string,
+  ): Promise<Page<PostView>> {
+    const rows = await this.prisma.post.findMany({
+      where: { launchId, parentId: null, deletedAt: null },
+      include: POST_INCLUDE,
+      ...pageArgs(query),
+    });
+    return this.toPostPage(rows, query.limit, viewerId);
+  }
+
+  /** Adds or removes an emoji reaction, and returns the post as it is now. */
+  async setReaction(
+    userId: string,
+    postId: string,
+    kind: ReactionKind,
+    on: boolean,
+  ): Promise<PostView> {
+    const post = await this.assertExists(postId);
+    await this.reactions.set(userId, { postId }, kind, on, post.authorId);
+    return this.view(postId, userId);
+  }
+
   /** Replies to a post, oldest first, so a conversation reads top to bottom. */
   async listReplies(
     id: string,
@@ -182,6 +268,77 @@ export class PostsService {
     if (countViews) await this.countViews(rows);
     const views = await this.toViews(rows, viewerId);
     return new Map(views.map((view) => [view.id, view]));
+  }
+
+  /** The launches those posts comment on, with their image, by id. */
+  private async launchesOf(
+    rows: PostRow[],
+  ): Promise<Map<string, PostLaunchView>> {
+    const ids = [...new Set(rows.flatMap((row) => row.launchId ?? []))];
+    if (ids.length === 0) return new Map();
+    const [launches, profiles] = await Promise.all([
+      this.prisma.launch.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, name: true, symbol: true },
+      }),
+      this.prisma.launchProfile.findMany({
+        where: { launchId: { in: ids } },
+        select: { launchId: true, imageUrl: true },
+      }),
+    ]);
+    const images = new Map(profiles.map((p) => [p.launchId, p.imageUrl]));
+    return new Map(
+      launches.map((launch) => [
+        launch.id,
+        { ...launch, image: images.get(launch.id) ?? null },
+      ]),
+    );
+  }
+
+  /** The user who holds an EVM wallet, if any does. */
+  private async userOfWallet(address: string): Promise<string | null> {
+    const wallet = await this.prisma.wallet.findFirst({
+      where: { family: 'evm', address: address.toLowerCase() },
+      select: { userId: true },
+    });
+    return wallet?.userId ?? null;
+  }
+
+  /**
+   * Only active members post in a community, and only active members reply
+   * in it. Somewhere's admins hold every privilege.
+   */
+  private async assertCanPostIn(
+    communityId: string,
+    userId: string,
+  ): Promise<void> {
+    const community = await this.prisma.community.findUnique({
+      where: { id: communityId },
+      select: { id: true },
+    });
+    if (!community) throw new NotFoundException('Community not found');
+    const standing = await standingIn(this.prisma, communityId, userId);
+    if (standing.status !== 'active' && !standing.isAdmin) {
+      throw new ForbiddenException('Join the community to post or reply in it');
+    }
+  }
+
+  /**
+   * Somebody else's post can be removed by Somewhere's admins, and in a
+   * community by its owner and moderators.
+   */
+  private async canRemoveOthers(
+    userId: string,
+    communityId: string | null,
+  ): Promise<boolean> {
+    if (communityId) {
+      return (await standingIn(this.prisma, communityId, userId)).canModerate;
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    return user?.role === 'admin';
   }
 
   private async assertExists(id: string) {
@@ -263,6 +420,14 @@ export class PostsService {
   ): Promise<PostView[]> {
     const liked = new Set<string>();
     const reposted = new Set<string>();
+    const [reactions, launches] = await Promise.all([
+      this.reactions.countsFor(
+        'postId',
+        rows.map((row) => row.id),
+        viewerId,
+      ),
+      this.launchesOf(rows),
+    ]);
 
     if (viewerId && rows.length > 0) {
       const where = {
@@ -278,10 +443,12 @@ export class PostsService {
     }
 
     return rows.map((row) =>
-      toPostView(row, {
-        isLiked: liked.has(row.id),
-        isReposted: reposted.has(row.id),
-      }),
+      toPostView(
+        row,
+        { isLiked: liked.has(row.id), isReposted: reposted.has(row.id) },
+        reactions.get(row.id)!,
+        row.launchId ? (launches.get(row.launchId) ?? null) : null,
+      ),
     );
   }
 }

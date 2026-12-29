@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   type Page,
   pageArgs,
@@ -50,20 +50,27 @@ export class FeedService {
     private readonly users: UsersService,
   ) {}
 
-  /** Every post, newest first. Replies and reposts are left out. */
+  /**
+   * Every post, newest first. Replies and reposts are left out, and so are
+   * posts in communities: those reach their members and the author's
+   * followers.
+   */
   async discover(
     query: PaginationQueryDto,
     viewerId?: string,
   ): Promise<Page<TimelineItem>> {
     const rows = await this.prisma.post.findMany({
-      where: { parentId: null, deletedAt: null },
+      where: { parentId: null, deletedAt: null, communityId: null },
       select: { id: true },
       ...pageArgs(query),
     });
     return this.toTimelinePage(rows.map(toPostEvent), query.limit, viewerId);
   }
 
-  /** Posts and reposts by the viewer and by the users the viewer follows. */
+  /**
+   * Posts and reposts by the viewer and by the users the viewer follows, and
+   * the posts made in the communities the viewer is in.
+   */
   network(
     query: PaginationQueryDto,
     viewerId: string,
@@ -73,6 +80,13 @@ export class FeedService {
         e.actor_id = ${viewerId}::uuid
         OR e.actor_id IN (
           SELECT following_id FROM follows WHERE follower_id = ${viewerId}::uuid
+        )
+        OR (
+          e.reposter_id IS NULL
+          AND e.community_id IN (
+            SELECT community_id FROM community_members
+            WHERE user_id = ${viewerId}::uuid AND status = 'active'
+          )
         )
       )`,
       query,
@@ -92,6 +106,25 @@ export class FeedService {
       query,
       viewerId,
     );
+  }
+
+  /** The posts made in a community, newest first, without replies. */
+  async byCommunity(
+    slug: string,
+    query: PaginationQueryDto,
+    viewerId?: string,
+  ): Promise<Page<TimelineItem>> {
+    const community = await this.prisma.community.findUnique({
+      where: { slug: slug.toLowerCase() },
+      select: { id: true },
+    });
+    if (!community) throw new NotFoundException('Community not found');
+    const rows = await this.prisma.post.findMany({
+      where: { communityId: community.id, parentId: null, deletedAt: null },
+      select: { id: true },
+      ...pageArgs(query),
+    });
+    return this.toTimelinePage(rows.map(toPostEvent), query.limit, viewerId);
   }
 
   /** Posts and replies that contain the hashtag, newest first. */
@@ -187,11 +220,17 @@ export class FeedService {
           p.id,
           p.id AS post_id,
           NULL::uuid AS reposter_id,
-          p.author_id AS actor_id
+          p.author_id AS actor_id,
+          p.community_id
         FROM posts p
         WHERE p.parent_id IS NULL AND p.deleted_at IS NULL
         UNION ALL
-        SELECT r.id, r.post_id, r.user_id AS reposter_id, r.user_id AS actor_id
+        SELECT
+          r.id,
+          r.post_id,
+          r.user_id AS reposter_id,
+          r.user_id AS actor_id,
+          p.community_id
         FROM reposts r
         JOIN posts p ON p.id = r.post_id
         WHERE p.deleted_at IS NULL
