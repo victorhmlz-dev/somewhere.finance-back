@@ -1,0 +1,19 @@
+# Only what the image needs; never secrets or local data
+.env
+.env.*
+!.env.example
+node_modules
+dist
+uploads
+tmp
+test
+scripts
+coverage
+*.tsbuildinfo
+.git
+.vscode
+.idea
+SECURITY-HISTORY.md
+HANDOFF-backend.md
+docker-compose.yml
+src/generated
